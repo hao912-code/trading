@@ -66,7 +66,9 @@ BINANCE_API_KEY=... BINANCE_API_SECRET=... python main.py signal --execute   # �
 - 真實數據結果：IS 換手 33x → 8x、Sharpe -0.31 → 1.11，但 **OOS 選幣 alpha 大幅衰減、淨 Sharpe 轉負**，因此未設為預設
 - 已知問題：最佳化器沒有 beta 中性約束（OOS beta 約 0.1–0.25）
 
-## BTC 永續 beta 對沖（`--set beta_hedge=btc`，預設關閉）
+## BTC 永續 beta 對沖（預設開啟；`--set beta_hedge=none` 關閉）
 - 每次調倉估計各幣對 BTC 的 60 日滾動 beta（往 1 收縮 30%），以 BTC 永續部位抵銷組合淨 beta；`signal` 模式同樣適用
 - 對沖部位不受單一權重上限與多空預算限制，回測中照常付手續費、衝擊與資金費率；調倉時一次到位
+- 預設開啟是風險設計上的選擇（策略目標是市場中性），不是因為 OOS 績效較好
+- 注意：`diagnose` 的多空腿歸因會把 BTC 對沖部位算進空頭腿（回測另有 `btc_w`、`btc_gross` 欄位可單獨查看）
 - 真實數據：對沖後對 BTC 的 beta 全部降到約 0；IS（BTC 上漲期）Sharpe 全部下降、OOS（下跌期）全部上升 —— 這是方向性曝險被移除的預期結果，不是 alpha

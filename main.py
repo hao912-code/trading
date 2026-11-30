@@ -150,12 +150,13 @@ def backtest(cfg: Config):
 - 標籤：未來 {cfg.horizon} 日報酬（rank-gauss），執行延遲 {cfg.exec_lag} 日，每 {cfg.rebalance_every} 日調倉
 - Ridge α = **{alpha:g}**（只在 IS 以 walk-forward ICIR 選出），訓練窗 {cfg.train_window} 日、每 {cfg.retrain_every} 日重訓、purge {cfg.horizon + cfg.exec_lag} 日
 - 組合：多 前{cfg.long_quantile:.0%}（總曝險 {cfg.long_gross}）／空 後{cfg.short_quantile:.0%} 且限流動性前{cfg.short_liquidity_pct:.0%}（總曝險 {cfg.short_gross}），單一上限 {cfg.max_weight:.0%}
+- Beta 對沖：**{cfg.beta_hedge}**{f'（{cfg.hedge_symbol} 永續，{cfg.hedge_beta_window} 日 beta、收縮 {cfg.hedge_beta_shrink:.0%}、對沖比例 {cfg.hedge_ratio:.0%}）' if cfg.beta_hedge != 'none' else ''}
 - 成本：手續費 {cfg.fee_bps}bps + 半價差 {cfg.half_spread_bps}bps + 衝擊 {cfg.impact_coef}·√(交易額/ADV)，資金規模 {cfg.capital:,.0f} USDT；永續資金費率計入
 
 ## 績效
 {fmt_table(perf)}
 
-OOS 對等權幣池 beta：**{oos_beta:.2f}**（多空不對稱 → 帶淨多頭曝險，屬設計取捨）
+OOS 對等權幣池 beta：**{oos_beta:.2f}**（{'已用 BTC 永續對沖淨 beta；對等權幣池仍可能有殘餘 beta，因山寨幣對 BTC 的 beta 不等於 1' if cfg.beta_hedge != 'none' else '未對沖：多空不對稱 → 帶淨多頭曝險'}）
 
 ## 模型對照（等權重基準）
 {_cmp_md(cmp)}
