@@ -57,6 +57,11 @@ class Config:
     hold_buffer: float = 0.15          # 緩衝帶：已持有者只要仍在 前(quantile+buffer) 就續抱
     trade_rate: float = 0.5            # 部分調倉：每次只往目標權重移動 50%
     min_trade: float = 0.005           # 單一幣種權重變動 < 0.5% 不交易
+    portfolio_method: str = "rank"     # "rank"：分位數選幣（原做法）| "optimizer"：考慮成本的最佳化（降換手）
+    tc_mult: float = 1.0               # 最佳化器的成本厭惡倍數：越大越不願交易
+    ic_lookback: int = 180             # 最佳化器用「過去 N 日已實現 IC」估計預期報酬的強度
+    ic_floor: float = 0.01             # IC 估計下限（避免 IC≈0 時除以零；IC 低時不交易帶自動變寬）
+    ic_prior: float = 0.05             # 歷史 IC 不足時的預設值
 
     # ---------- 成本 ----------
     capital: float = 1_000_000         # 用於衝擊成本估計的資金規模 (USDT)

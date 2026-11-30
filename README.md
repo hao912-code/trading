@@ -7,7 +7,8 @@ cq/
   data.py        Binance API 串接（現貨K線、永續資金費率、分頁/限流/重試/快取）、合成數據、清洗、動態幣池
   factors.py     18 個因子；IS 內刪除高相關因子（|ρ|≥0.7 保留 |ICIR| 較高者）（動量/反轉/波動/偏態/beta/流動性/量價/資金費率）、MAD 去極值 + z-score、rank-gauss 標籤
   model.py       walk-forward（滾動窗 + purge 防洩漏）：Ridge / 等權重（IC 定方向）/ 等權重（先驗方向）、IS 內選 alpha、rank IC
-  portfolio.py   交易訊號判斷：EMA 平滑、多空不對稱、緩衝帶、權重上限
+  portfolio.py   交易訊號判斷：EMA 平滑、多空不對稱、緩衝帶、權重上限；成本感知最佳化器（portfolio_method=optimizer）
+  turnover.py    降換手實驗：rank 參數組合 vs 最佳化器成本厭惡倍數，只用 IS 挑選
   backtest.py    權重漂移、手續費 + 價差 + √衝擊成本、資金費率、部分調倉、下架處理
   evaluation.py  Sharpe/回撤/換手/成本拖累、IC/ICIR、分層報酬、單因子 IC、圖表
   pipeline.py    共用流程：因子 → Ridge → 訊號 → 回測
@@ -21,6 +22,8 @@ main.py          backtest / signal 兩種模式
 ```bash
 pip install -r requirements.txt
 python main.py backtest                            # 歷史數據庫（含已下架幣）回測
+python main.py turnover                            # 降換手實驗 → turnover.md/png
+python main.py backtest --set horizon=10           # 用 --set 覆寫任一 Config 參數
 python main.py diagnose                            # 預測能力在哪裡、為什麼賺不到 → diagnostics.md/png
 python main.py bias                                # 比較 point-in-time 幣池 vs 倖存者幣池 → output/report.md, report.png
 python main.py backtest --source synthetic        # 無網路驗證流程
@@ -55,3 +58,9 @@ BINANCE_API_KEY=... BINANCE_API_SECRET=... python main.py signal --execute   # �
 - 等權重基準的代表依 **IS Sharpe** 選出，再比 OOS，避免用 OOS 挑基準
 - `Config.model_type` 可直接切成 `ew_sign` / `ew_prior`；`drop_correlated=False` 關閉因子刪除
 - `signal` 模式會沿用回測在 IS 選出的 α 與因子清單（`output/summary.json`）
+
+## 成本感知最佳化器（實驗性，預設關閉）
+- 預期報酬 μ = IC × σ_H × z（IC 用過去 180 日已實現 IC 的事前估計）；成本 κ = tc_mult ×（手續費 + 價差 + 衝擊）
+- 每個幣有封閉解（軟閾值不交易帶），多空兩側各以二分法滿足總曝險
+- 真實數據結果：IS 換手 33x → 8x、Sharpe -0.31 → 1.11，但 **OOS 選幣 alpha 大幅衰減、淨 Sharpe 轉負**，因此未設為預設
+- 已知問題：最佳化器沒有 beta 中性約束（OOS beta 約 0.1–0.25）

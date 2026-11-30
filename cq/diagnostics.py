@@ -127,7 +127,7 @@ ABLATIONS = [
 ]
 
 
-def ablation(cfg: Config, p: dict, pred: pd.Series, mkt: pd.Series, is_end) -> pd.DataFrame:
+def ablation(cfg: Config, p: dict, pred: pd.Series, mkt: pd.Series, is_end, ic=None) -> pd.DataFrame:
     rows = {}
     for name, kw in ABLATIONS:
         kw = dict(kw)
@@ -138,7 +138,7 @@ def ablation(cfg: Config, p: dict, pred: pd.Series, mkt: pd.Series, is_end) -> p
             pp["shortable"] = p["close"].notna()
         if no_f:
             pp["funding"] = p["funding"] * 0
-        bt = run_backtest(build_targets(smooth_signal(pred, c), pp, c), pp, c)
+        bt = run_backtest(build_targets(smooth_signal(pred, c), pp, c, ic=ic), pp, c)
         row = {}
         for tag, m in [("IS", bt.index <= is_end), ("OOS", bt.index > is_end)]:
             r = bt["net_ret"][m]
@@ -217,7 +217,7 @@ def run(cfg: Config):
     log.info("[3/4] shortability ...")
     sh = shortability(df, is_end)
     log.info("[4/4] ablation ...")
-    abl = ablation(cfg, p, pred, mkt, is_end)
+    abl = ablation(cfg, p, pred, mkt, is_end, ic=res["ic"])
     _plot(bt, is_end, liq, abl, os.path.join(cfg.out_dir, "diagnostics.png"))
 
     pct = ("平均曝險",)

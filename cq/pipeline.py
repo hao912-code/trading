@@ -47,7 +47,7 @@ def run_strategy(cfg: Config, p: dict, uni: pd.DataFrame, alpha: float | None = 
     pred, coefs = walk_forward(X, y, cfg, alpha)
     ic = daily_ic(pred, fwd)
     sig = smooth_signal(pred, cfg)
-    targets = build_targets(sig, p, cfg)
+    targets = build_targets(sig, p, cfg, ic=ic)
     bt = run_backtest(targets, p, cfg)
     return dict(X=X, y=y, fwd=fwd, raw=raw, is_end=is_end, alpha=alpha, alpha_tab=alpha_tab,
                 factors=list(X.columns), factor_tab=factor_tab,

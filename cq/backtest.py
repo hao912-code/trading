@@ -60,7 +60,8 @@ def run_backtest(targets: pd.DataFrame, p: dict, cfg: Config) -> pd.DataFrame:
             if is_rebal:
                 # 部分調倉 + 不交易帶；新開/平倉（目標或現有為 0）則一次到位
                 full = (tgt == 0) | (w == 0)
-                step = (tgt - w) * np.where(full, 1.0, cfg.trade_rate)
+                rate = 1.0 if cfg.portfolio_method == "optimizer" else cfg.trade_rate   # 最佳化器已內含成本取捨
+                step = (tgt - w) * np.where(full, 1.0, rate)
                 step[(np.abs(step) < cfg.min_trade) & (tgt != 0)] = 0.0
                 tgt = w + step
                 tgt[np.abs(tgt) < 1e-6] = 0.0

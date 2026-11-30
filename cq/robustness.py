@@ -58,7 +58,7 @@ def parameter_sweep(cfg: Config, p, uni, base: dict, sweep: dict = SWEEP) -> pd.
                     res = run_strategy(c2, p, uni, alpha=alpha, is_end=is_end, factors=base["factors"])
                     bt, ic = res["bt"], res["ic"]
                 else:
-                    targets = build_targets(smooth_signal(base["pred"], c2), p, c2)
+                    targets = build_targets(smooth_signal(base["pred"], c2), p, c2, ic=base["ic"])
                     bt, ic = run_backtest(targets, p, c2), base["ic"]
             m = bt.index <= is_end
             b = bt[m]
