@@ -11,6 +11,7 @@ cq/
   backtest.py    權重漂移、手續費 + 價差 + √衝擊成本、資金費率、部分調倉、下架處理
   evaluation.py  Sharpe/回撤/換手/成本拖累、IC/ICIR、分層報酬、單因子 IC、圖表
   pipeline.py    共用流程：因子 → Ridge → 訊號 → 回測
+  diagnostics.py 診斷：多空腿歸因（回歸 beta/alpha）、流動性三分組 IC 與 alpha、可放空性、限制拆解（成本/資金費率/空頭限制/多空對稱）
   robustness.py  參數敏感度掃描、逐年/市況 IC、係數符號一致性、因子相關、IC 衰減、block bootstrap、PSR/DSR、Newey-West alpha
   exchange.py    Binance 永續下單（HMAC 簽名、stepSize、最小名目），預設 dry-run + 測試網
 main.py          backtest / signal 兩種模式
@@ -20,6 +21,7 @@ main.py          backtest / signal 兩種模式
 ```bash
 pip install -r requirements.txt
 python main.py backtest                            # 歷史數據庫（含已下架幣）回測
+python main.py diagnose                            # 預測能力在哪裡、為什麼賺不到 → diagnostics.md/png
 python main.py bias                                # 比較 point-in-time 幣池 vs 倖存者幣池 → output/report.md, report.png
 python main.py backtest --source synthetic        # 無網路驗證流程
 python main.py robust                             # 穩健性報告 → output/robustness.md, robustness.png, param_sweep.csv

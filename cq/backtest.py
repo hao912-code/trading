@@ -45,13 +45,16 @@ def run_backtest(targets: pd.DataFrame, p: dict, cfg: Config) -> pd.DataFrame:
         rt = R[k]
         dead = np.isnan(rt) & (w != 0)        # 下架 / 無報價：以最後價格強制平倉，另扣出場滑價
         rt = np.nan_to_num(rt)
+        L, S = w > 0, w < 0                    # 多空腿歸因（以漂移前權重判定）
         gross = float(w @ rt)
+        g_l, g_s = float(w[L] @ rt[L]), float(w[S] @ rt[S])
         fcost = float(w @ F[k])
+        f_l, f_s = float(w[L] @ F[k][L]), float(w[S] @ F[k][S])
         w = w * (1 + rt) / (1 + gross)
 
         is_rebal = k in TG
         tgt = TG[k].copy() if is_rebal else (w.copy() if dead.any() else None)
-        cost = turnover = 0.0
+        cost = turnover = c_l = c_s = 0.0
         if tgt is not None:
             tgt[dead | C_nan[k]] = 0.0
             if is_rebal:
@@ -63,12 +66,18 @@ def run_backtest(targets: pd.DataFrame, p: dict, cfg: Config) -> pd.DataFrame:
                 tgt[np.abs(tgt) < 1e-6] = 0.0
             trade = np.abs(tgt - w)
             impact = cfg.impact_coef * np.sqrt(trade * cfg.capital * nav / A[k])
-            cost = float(trade @ (lin + impact)) + cfg.delist_exit_cost * float(np.abs(w[dead]).sum())
+            cvec = trade * (lin + impact) + cfg.delist_exit_cost * np.abs(w) * dead
+            cost = float(cvec.sum())
+            long_side = (w > 0) | ((w == 0) & (tgt > 0))          # 成本歸到交易前（或新開倉）所屬的那一腿
+            c_l, c_s = float(cvec[long_side].sum()), float(cvec[~long_side].sum())
             turnover = float(trade.sum())
             w = tgt
         net = gross - fcost - cost
         nav *= 1 + net
         recs.append((dates[k], gross, -fcost, -cost, net, nav, turnover,
-                     float(w[w > 0].sum()), float(-w[w < 0].sum()), int((w != 0).sum()), int(dead.sum())))
+                     float(w[w > 0].sum()), float(-w[w < 0].sum()), int((w != 0).sum()), int(dead.sum()),
+                     g_l, g_s, -f_l, -f_s, -c_l, -c_s))
     return pd.DataFrame(recs, columns=["date", "gross_ret", "funding", "cost", "net_ret", "nav", "turnover",
-                                       "long_exp", "short_exp", "n_pos", "n_delisted"]).set_index("date")
+                                       "long_exp", "short_exp", "n_pos", "n_delisted",
+                                       "long_gross", "short_gross", "long_funding", "short_funding",
+                                       "long_cost", "short_cost"]).set_index("date")

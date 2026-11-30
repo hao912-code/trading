@@ -2,6 +2,7 @@
 
 用法:
   python main.py backtest                             # Binance 歷史數據庫（含已下架幣，無倖存者偏差）回測
+  python main.py diagnose                             # 多空腿歸因 / 流動性分組 / 可放空性 / 限制拆解
   python main.py bias                                 # 比較 point-in-time 幣池 vs 倖存者幣池，量化偏差
   python main.py backtest --source synthetic          # 無網路時用合成數據驗證管線
   python main.py robust                               # 參數敏感度 / 穩定性 / bootstrap + DSR
@@ -26,7 +27,7 @@ from cq.model import walk_forward, daily_ic, select_alpha
 from cq.portfolio import smooth_signal, build_targets, signal_to_weights
 from cq.backtest import run_backtest
 from cq.pipeline import run_strategy
-from cq import robustness
+from cq import robustness, diagnostics
 from cq import evaluation as ev
 
 log = logging.getLogger("main")
@@ -276,7 +277,7 @@ def live_signal(cfg: Config, execute: bool, live: bool):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("mode", choices=["backtest", "signal", "robust", "bias"])
+    ap.add_argument("mode", choices=["backtest", "signal", "robust", "bias", "diagnose"])
     ap.add_argument("--source", default=None, choices=["binance_archive", "binance", "synthetic"],
                     help="預設：回測類用 binance_archive，signal 用 binance（REST 即時）")
     ap.add_argument("--universe-mode", default=None, choices=["pit", "survivor"])
@@ -296,6 +297,8 @@ def main():
     setup(cfg)
     if a.mode == "backtest":
         backtest(cfg)
+    elif a.mode == "diagnose":
+        diagnostics.run(cfg)
     elif a.mode == "bias":
         survivorship_bias(cfg)
     elif a.mode == "robust":

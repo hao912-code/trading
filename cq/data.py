@@ -240,7 +240,9 @@ def clean_panel(panel: Panel, cfg: Config) -> Panel:
     if bad.values.sum():
         log.warning("remove %d bad ticks", int(bad.values.sum()))
         p["close"] = p["close"].mask(bad).ffill(limit=1)
-    p["funding"] = p["funding"].fillna(cfg.default_funding_bps_day / 1e4).where(p["close"].notna())
+    # 沒有永續合約的幣只能用現貨持有（且不能放空）→ 不付資金費率
+    # （REST 來源若是取資料失敗而非真的沒有永續，可改用 default_funding_bps_day 保守估計）
+    p["funding"] = p["funding"].fillna(0.0).where(p["close"].notna())
     return p
 
 
