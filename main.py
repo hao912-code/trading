@@ -1,0 +1,253 @@
+"""加密貨幣多因子量化模型 — 主流程
+
+用法:
+  python main.py backtest                             # Binance 歷史數據庫（含已下架幣，無倖存者偏差）回測
+  python main.py bias                                 # 比較 point-in-time 幣池 vs 倖存者幣池，量化偏差
+  python main.py backtest --source synthetic          # 無網路時用合成數據驗證管線
+  python main.py robust                               # 參數敏感度 / 穩定性 / bootstrap + DSR
+  python main.py signal   --source binance            # 產生最新目標部位（dry-run 下單單）
+  python main.py signal   --source binance --execute  # 送到測試網（需 API key）
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import logging
+import os
+
+import numpy as np
+import pandas as pd
+from sklearn.linear_model import Ridge
+
+from cq.config import Config, setup
+from cq.data import load_data
+from cq.factors import build_dataset
+from cq.model import walk_forward, daily_ic, select_alpha
+from cq.portfolio import smooth_signal, build_targets, signal_to_weights
+from cq.backtest import run_backtest
+from cq.pipeline import run_strategy
+from cq import robustness
+from cq import evaluation as ev
+
+log = logging.getLogger("main")
+
+
+def fmt_table(d: dict[str, dict]) -> str:
+    df = pd.DataFrame(d)
+    def f(v, k):
+        if isinstance(v, (int, np.integer)) or k == "天數":
+            return f"{int(v)}"
+        if k in ("Sharpe", "Sortino", "Calmar", "毛報酬 Sharpe", "ICIR(非重疊)", "t值(非重疊)"):
+            return f"{v:.2f}"
+        if k in ("平均多頭曝險", "平均空頭曝險", "年化換手(單邊)"):
+            return f"{v:.2f}x"
+        if k.startswith("IC"):
+            return f"{v:.4f}"
+        return f"{v:.2%}"
+    lines = ["| 指標 | " + " | ".join(df.columns) + " |", "|---" * (len(df.columns) + 1) + "|"]
+    for k, row in df.iterrows():
+        lines.append(f"| {k} | " + " | ".join("" if pd.isna(v) else f(v, k) for v in row) + " |")
+    return "\n".join(lines)
+
+
+def backtest(cfg: Config):
+    os.makedirs(cfg.out_dir, exist_ok=True)
+    p, uni = load_data(cfg)
+
+    # ---- 1~4. 因子 → IS 內選 alpha → walk-forward 預測 → 訊號 → 回測 ----
+    res = run_strategy(cfg, p, uni)
+    X, y, fwd, raw = res["X"], res["y"], res["fwd"], res["raw"]
+    is_end, alpha, alpha_tab = res["is_end"], res["alpha"], res["alpha_tab"]
+    pred, coefs, ic, targets, bt = res["pred"], res["coefs"], res["ic"], res["targets"], res["bt"]
+    log.info("samples=%d  factors=%d  IS end=%s", len(X), X.shape[1], is_end.date())
+    bt.to_csv(os.path.join(cfg.out_dir, "backtest_daily.csv"))
+
+    # ---- 5. 評估 ----
+    r = p["close"].pct_change(fill_method=None)
+    btc = next((c for c in r.columns if c.startswith("BTC")), r.columns[0])
+    benches = {"BTC buy&hold": r[btc].reindex(bt.index).fillna(0),
+               "EW universe (daily rebal)": r.where(uni.shift(1, fill_value=False)).mean(axis=1).reindex(bt.index).fillna(0)}
+    is_m, oos_m = bt.index <= is_end, bt.index > is_end
+    perf = {"策略 IS": ev.perf_stats(bt["net_ret"][is_m], bt),
+            "策略 OOS": ev.perf_stats(bt["net_ret"][oos_m], bt),
+            "策略 全期": ev.perf_stats(bt["net_ret"], bt),
+            "BTC OOS": ev.perf_stats(benches["BTC buy&hold"][oos_m]),
+            "等權幣池 OOS": ev.perf_stats(benches["EW universe (daily rebal)"][oos_m])}
+    ics = {"IS": ev.ic_stats(ic[ic.index <= is_end], cfg.horizon),
+           "OOS": ev.ic_stats(ic[ic.index > is_end], cfg.horizon)}
+    pin, pout = pred[pred.index.get_level_values(0) <= is_end], pred[pred.index.get_level_values(0) > is_end]
+    q_is, q_oos = ev.quantile_returns(pin, fwd), ev.quantile_returns(pout, fwd)
+    fwd_wide = fwd.unstack("symbol")
+    ftab = ev.factor_ic_table(raw, fwd_wide, is_end, cfg.horizon)
+
+    # 市場 beta（OOS）
+    oos_beta = np.cov(bt["net_ret"][oos_m], benches["EW universe (daily rebal)"][oos_m])[0, 1] / \
+        benches["EW universe (daily rebal)"][oos_m].var()
+
+    # 成本敏感度（OOS）：手續費 ×0, ×1, ×2
+    sens = {}
+    for mult in (0, 1, 2):
+        c2 = Config(**{**cfg.to_dict(), "fee_bps": cfg.fee_bps * mult,
+                       "half_spread_bps": cfg.half_spread_bps * mult, "impact_coef": cfg.impact_coef * mult})
+        b2 = run_backtest(targets, p, c2)
+        s = ev.perf_stats(b2["net_ret"][b2.index > is_end])
+        sens[f"成本×{mult}"] = {"Sharpe": s["Sharpe"], "CAGR": s["CAGR"], "最大回撤": s["最大回撤"]}
+
+    ev.plot_report(bt, benches, ic, q_is, q_oos, coefs, is_end, os.path.join(cfg.out_dir, "report.png"))
+    mean_coef = coefs.mean().sort_values()
+
+    md = f"""# 加密貨幣多因子模型回測報告
+
+- 數據來源：**{cfg.source}**{'（合成數據，僅驗證流程）' if cfg.source == 'synthetic' else ''}
+- 期間：{bt.index[0].date()} ~ {bt.index[-1].date()}；樣本內截止 **{is_end.date()}**，之後為樣本外
+- 幣種數 {p['close'].shape[1]}，平均可交易幣池 {uni.loc[bt.index].sum(axis=1).mean():.1f}
+- 標籤：未來 {cfg.horizon} 日報酬（rank-gauss），執行延遲 {cfg.exec_lag} 日，每 {cfg.rebalance_every} 日調倉
+- Ridge α = **{alpha:g}**（只在 IS 以 walk-forward ICIR 選出），訓練窗 {cfg.train_window} 日、每 {cfg.retrain_every} 日重訓、purge {cfg.horizon + cfg.exec_lag} 日
+- 組合：多 前{cfg.long_quantile:.0%}（總曝險 {cfg.long_gross}）／空 後{cfg.short_quantile:.0%} 且限流動性前{cfg.short_liquidity_pct:.0%}（總曝險 {cfg.short_gross}），單一上限 {cfg.max_weight:.0%}
+- 成本：手續費 {cfg.fee_bps}bps + 半價差 {cfg.half_spread_bps}bps + 衝擊 {cfg.impact_coef}·√(交易額/ADV)，資金規模 {cfg.capital:,.0f} USDT；永續資金費率計入
+
+## 績效
+{fmt_table(perf)}
+
+OOS 對等權幣池 beta：**{oos_beta:.2f}**（多空不對稱 → 帶淨多頭曝險，屬設計取捨）
+
+## 合成訊號 IC
+{fmt_table(ics)}
+
+## 預測分 5 組之平均未來 {cfg.horizon} 日報酬（bps）
+| 組別 | {' | '.join(f'Q{int(i)}' for i in q_is.index)} |
+|---{'|---' * len(q_is)}|
+| IS | {' | '.join(f'{v:.1f}' for v in q_is.values)} |
+| OOS | {' | '.join(f'{v:.1f}' for v in q_oos.reindex(q_is.index).values)} |
+
+## OOS 成本敏感度
+{fmt_table(sens)}
+
+## Ridge 超參數選擇（僅 IS）
+{alpha_tab.to_markdown(floatfmt='.4f')}
+
+## 單因子 rank IC（IS 排序；OOS 欄僅供參考，未參與任何選擇）
+{ftab.to_markdown(floatfmt='.4f')}
+
+## Ridge 平均係數
+{mean_coef.to_frame('coef').to_markdown(floatfmt='.4f')}
+
+![report](report.png)
+"""
+    with open(os.path.join(cfg.out_dir, "report.md"), "w") as fh:
+        fh.write(md)
+    with open(os.path.join(cfg.out_dir, "summary.json"), "w") as fh:
+        json.dump({"config": cfg.to_dict(), "alpha": alpha, "perf": perf, "ic": ics, "oos_beta": oos_beta},
+                  fh, ensure_ascii=False, indent=2, default=float)
+    print(md.split("## Ridge 超參數")[0])
+    log.info("outputs → %s/", cfg.out_dir)
+
+
+def survivorship_bias(cfg: Config):
+    """同一份數據、同一套模型，只換幣池建構方式，量化倖存者偏差。"""
+    from dataclasses import replace
+    os.makedirs(cfg.out_dir, exist_ok=True)
+    rows, is_end = {}, None
+    for mode, label in [("survivor", "倖存者幣池（有偏）"), ("pit", "Point-in-time 幣池")]:
+        c = replace(cfg, universe_mode=mode)
+        p, uni = load_data(c)
+        res = run_strategy(c, p, uni, is_end=is_end)
+        is_end = res["is_end"]                    # 兩者用同一個 IS/OOS 切點
+        bt, ic = res["bt"], res["ic"]
+        ever = uni.any()
+        row = {"曾入池幣數": int(ever.sum()),
+               "其中已下架": int((ever & p["close"].iloc[-1].isna()).sum()),
+               "平均幣池大小": uni.loc[bt.index].sum(axis=1).mean(),
+               "Ridge α": res["alpha"], "下架強制出場次數": int(bt["n_delisted"].sum())}
+        for tag, m in [("IS", bt.index <= is_end), ("OOS", bt.index > is_end)]:
+            s = ev.perf_stats(bt["net_ret"][m], bt)
+            i = ic[ic.index <= is_end] if tag == "IS" else ic[ic.index > is_end]
+            row.update({f"{tag} Sharpe": s["Sharpe"], f"{tag} CAGR": s["CAGR"],
+                        f"{tag} 最大回撤": s["最大回撤"], f"{tag} IC": i.mean()})
+        # 等權幣池本身的報酬：直接反映「選池」帶來的偏差
+        ew = p["close"].pct_change(fill_method=None).where(uni.shift(1, fill_value=False)).mean(axis=1)
+        row["等權幣池 CAGR"] = (1 + ew.reindex(bt.index).fillna(0)).prod() ** (365 / len(bt)) - 1
+        rows[label] = row
+    df = pd.DataFrame(rows)
+    df["偏差（有偏 − PIT）"] = df.iloc[:, 0] - df.iloc[:, 1]
+    def f(k, v):
+        if pd.isna(v): return ""
+        if any(x in k for x in ("CAGR", "回撤")): return f"{v:.2%}"
+        if "IC" in k: return f"{v:.4f}"
+        if "Sharpe" in k or "大小" in k: return f"{v:.2f}"
+        return f"{v:g}"
+    lines = ["| 指標 | " + " | ".join(df.columns) + " |", "|---" * (df.shape[1] + 1) + "|"]
+    lines += [f"| {k} | " + " | ".join(f(k, v) for v in r) + " |" for k, r in df.iterrows()]
+    md = f"# 倖存者偏差量化\n\n數據：**{cfg.source}**；IS 截止 {is_end.date()}\n\n" + "\n".join(lines) + "\n"
+    open(os.path.join(cfg.out_dir, "survivorship_bias.md"), "w").write(md)
+    print(md)
+
+
+def live_signal(cfg: Config, execute: bool, live: bool):
+    """用全部已實現標籤重新訓練，對最新一日產生目標權重與下單單。"""
+    from cq.exchange import FuturesTrader
+    p, uni = load_data(cfg)
+    X, y, fwd, _ = build_dataset(p, uni, cfg)
+    dates = X.index.get_level_values("date")
+    last = dates.max()
+    purge = pd.Timedelta(days=cfg.horizon + cfg.exec_lag)
+    tr = y.notna() & (dates <= last - purge) & (dates > last - purge - pd.Timedelta(days=cfg.train_window))
+    alpha = float(np.median(cfg.alphas))
+    sp = os.path.join(cfg.out_dir, "summary.json")
+    if os.path.exists(sp):
+        alpha = json.load(open(sp))["alpha"]
+    m = Ridge(alpha=alpha).fit(X[tr].values, y[tr].values)
+    recent = dates > last - pd.Timedelta(days=cfg.signal_smoothing * 3)
+    pred = pd.Series(m.predict(X[recent].values), index=X.index[recent])
+    sig = smooth_signal(pred, cfg).loc[last]
+
+    r = p["close"].pct_change(fill_method=None)
+    vol = r.rolling(20, min_periods=10).std().loc[last]
+    adv = p["quote_volume"].rolling(20, min_periods=10).mean().loc[last]
+    w = signal_to_weights(sig, adv, vol, cfg, shortable=p["shortable"].loc[last])
+    w = w[w != 0].sort_values(ascending=False)
+    print(f"\n=== 訊號日 {last.date()} | alpha={alpha:g} ===")
+    print(pd.DataFrame({"weight": w, "signal_z": sig.reindex(w.index)}).round(4).to_string())
+    print(f"多頭 {w[w > 0].sum():.2f}  空頭 {-w[w < 0].sum():.2f}  淨 {w.sum():.2f}")
+
+    trader = FuturesTrader(live=live, dry_run=not execute)
+    if execute:
+        equity, qty = trader.equity_and_positions()
+    else:
+        equity, qty = cfg.capital, None
+    orders = trader.rebalance(w, p["close"].loc[last], equity, qty)
+    print(orders.to_string() if not orders.empty else "no orders")
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("mode", choices=["backtest", "signal", "robust", "bias"])
+    ap.add_argument("--source", default=None, choices=["binance_archive", "binance", "synthetic"],
+                    help="預設：回測類用 binance_archive，signal 用 binance（REST 即時）")
+    ap.add_argument("--universe-mode", default=None, choices=["pit", "survivor"])
+    ap.add_argument("--max-symbols", type=int, default=None, help="archive 只抓前 N 個幣（除錯用）")
+    ap.add_argument("--start", default=None)
+    ap.add_argument("--n-symbols", type=int, default=None)
+    ap.add_argument("--out", default=None)
+    ap.add_argument("--execute", action="store_true", help="真的送單（預設測試網）")
+    ap.add_argument("--live", action="store_true", help="使用正式網（危險）")
+    a = ap.parse_args()
+    cfg = Config(source=a.source or ("binance" if a.mode == "signal" else "binance_archive"))
+    if a.universe_mode: cfg.universe_mode = a.universe_mode
+    if a.max_symbols: cfg.archive_max_symbols = a.max_symbols
+    if a.start: cfg.start = a.start
+    if a.n_symbols: cfg.n_symbols = a.n_symbols
+    if a.out: cfg.out_dir = a.out
+    setup(cfg)
+    if a.mode == "backtest":
+        backtest(cfg)
+    elif a.mode == "bias":
+        survivorship_bias(cfg)
+    elif a.mode == "robust":
+        robustness.run(cfg)
+    else:
+        live_signal(cfg, a.execute, a.live)
+
+
+if __name__ == "__main__":
+    main()

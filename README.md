@@ -1,0 +1,49 @@
+# 加密貨幣多因子量化模型
+
+```
+cq/
+  config.py      初始設定（所有參數）+ setup()（亂數種子、logging）
+  archive.py     Binance 歷史數據庫（data.binance.vision，含已下架幣）：S3 列表、zip 解析、代號重複使用拆分、現貨↔永續代號對應
+  data.py        Binance API 串接（現貨K線、永續資金費率、分頁/限流/重試/快取）、合成數據、清洗、動態幣池
+  factors.py     18 個因子（動量/反轉/波動/偏態/beta/流動性/量價/資金費率）、MAD 去極值 + z-score、rank-gauss 標籤
+  model.py       Ridge walk-forward（滾動窗 + purge 防洩漏）、IS 內選 alpha、rank IC
+  portfolio.py   交易訊號判斷：EMA 平滑、多空不對稱、緩衝帶、權重上限
+  backtest.py    權重漂移、手續費 + 價差 + √衝擊成本、資金費率、部分調倉、下架處理
+  evaluation.py  Sharpe/回撤/換手/成本拖累、IC/ICIR、分層報酬、單因子 IC、圖表
+  pipeline.py    共用流程：因子 → Ridge → 訊號 → 回測
+  robustness.py  參數敏感度掃描、逐年/市況 IC、係數符號一致性、因子相關、IC 衰減、block bootstrap、PSR/DSR、Newey-West alpha
+  exchange.py    Binance 永續下單（HMAC 簽名、stepSize、最小名目），預設 dry-run + 測試網
+main.py          backtest / signal 兩種模式
+```
+
+## 使用
+```bash
+pip install -r requirements.txt
+python main.py backtest                            # 歷史數據庫（含已下架幣）回測
+python main.py bias                                # 比較 point-in-time 幣池 vs 倖存者幣池 → output/report.md, report.png
+python main.py backtest --source synthetic        # 無網路驗證流程
+python main.py robust                             # 穩健性報告 → output/robustness.md, robustness.png, param_sweep.csv
+python main.py signal   --source binance          # 最新目標權重 + 下單單（dry-run）
+BINANCE_API_KEY=... BINANCE_API_SECRET=... python main.py signal --execute   # 測試網送單
+# --live 才會連正式網（請先充分驗證）
+```
+
+## 防偏差設計
+- 因子只用 t 日收盤前資訊；t 日訊號於 t+1 收盤成交（`exec_lag`）
+- 標籤重疊 → 訓練集 purge `horizon+exec_lag` 天；ICIR/t 值用非重疊取樣
+- Ridge α 只用樣本內選；樣本外不參與任何選擇
+
+## 倖存者偏差處理
+- **數據**：預設 `--source binance_archive`，從 data.binance.vision 抓所有曾上架的 USDT 現貨（約 700 個，含已下架）；REST 來源只含現存幣種，僅用於 `signal` 實盤
+- **幣池**：每月底依當時 30 日平均成交額取前 `universe_size` 名，次月生效；之後才下架的幣在下架前照樣會被選入
+- **標籤**：持有期間內下架者，以最後價格 ×(1 − `delist_exit_cost`) 計算報酬，不從訓練集丟掉
+- **回測**：持倉幣下架時以最後價格強制平倉，另扣 `delist_exit_cost`
+- **放空**：只能空「當時」已有永續合約的幣（依資金費率歷史判斷；含 1000PEPE、LUNA2 這類代號對應）
+- **清洗**：只剔除隔天就反轉的尖刺，保留 LUNA 這類真實崩盤
+- **代號重複使用**：同代號停牌超過 7 天後再出現，視為不同資產（例：LUNAUSDT~1 = 舊 LUNA，LUNAUSDT = Terra 2.0）
+- 已知限制：代幣遷移（如 MATIC→POL）會被當成下架加新上市，多扣一次出場成本
+
+## 穩健性檢驗（`robust` 模式）
+- 參數掃描一次只動一個參數，**只看樣本內**；基準值是最高、而且鄰近值掉到一半以下的話，判定為「尖峰」（過擬合警訊）
+- DSR 的試驗次數 N = 掃描組數 + α 候選數 + `Config.n_trials_extra`。研究時手動試過的設定請誠實填進 `n_trials_extra`
+- 判讀門檻：OOS bootstrap Sharpe 2.5% 分位 > 0、DSR > 0.95、Newey-West alpha t 值 > 2、係數符號一致性 ≥ 70%
