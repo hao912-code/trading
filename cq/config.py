@@ -62,6 +62,11 @@ class Config:
     ic_lookback: int = 180             # 最佳化器用「過去 N 日已實現 IC」估計預期報酬的強度
     ic_floor: float = 0.01             # IC 估計下限（避免 IC≈0 時除以零；IC 低時不交易帶自動變寬）
     ic_prior: float = 0.05             # 歷史 IC 不足時的預設值
+    beta_hedge: str = "none"           # "none" | "btc"：用 BTC 永續對沖組合的淨 beta
+    hedge_symbol: str = "BTCUSDT"
+    hedge_beta_window: int = 60        # 各幣對 BTC 的滾動 beta 窗口（日）
+    hedge_beta_shrink: float = 0.3     # beta 往 1 收縮的比例（山寨幣 beta 估計雜訊大）
+    hedge_ratio: float = 1.0           # 對沖比例：1.0 = 完全中和對 BTC 的 beta
 
     # ---------- 成本 ----------
     capital: float = 1_000_000         # 用於衝擊成本估計的資金規模 (USDT)

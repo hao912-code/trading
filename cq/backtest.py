@@ -41,11 +41,14 @@ def run_backtest(targets: pd.DataFrame, p: dict, cfg: Config) -> pd.DataFrame:
 
     w = np.zeros(len(cols))
     nav, recs = 1.0, []
+    hedge_j = cols.get_loc(cfg.hedge_symbol) if cfg.beta_hedge != "none" and cfg.hedge_symbol in cols else None
     for k in tidx:
         rt = R[k]
         dead = np.isnan(rt) & (w != 0)        # 下架 / 無報價：以最後價格強制平倉，另扣出場滑價
         rt = np.nan_to_num(rt)
         L, S = w > 0, w < 0                    # 多空腿歸因（以漂移前權重判定）
+        j = hedge_j if hedge_j is not None else cols.get_loc("BTCUSDT") if "BTCUSDT" in cols else None
+        btc_w, btc_g = (float(w[j]), float(w[j] * rt[j])) if j is not None else (0.0, 0.0)
         gross = float(w @ rt)
         g_l, g_s = float(w[L] @ rt[L]), float(w[S] @ rt[S])
         fcost = float(w @ F[k])
@@ -60,7 +63,9 @@ def run_backtest(targets: pd.DataFrame, p: dict, cfg: Config) -> pd.DataFrame:
             if is_rebal:
                 # 部分調倉 + 不交易帶；新開/平倉（目標或現有為 0）則一次到位
                 full = (tgt == 0) | (w == 0)
-                rate = 1.0 if cfg.portfolio_method == "optimizer" else cfg.trade_rate   # 最佳化器已內含成本取捨
+                rate = np.full(len(w), 1.0 if cfg.portfolio_method == "optimizer" else cfg.trade_rate)  # 最佳化器已內含成本取捨
+                if hedge_j is not None:
+                    rate[hedge_j] = 1.0                      # 對沖部位一次到位，不分批
                 step = (tgt - w) * np.where(full, 1.0, rate)
                 step[(np.abs(step) < cfg.min_trade) & (tgt != 0)] = 0.0
                 tgt = w + step
@@ -77,8 +82,8 @@ def run_backtest(targets: pd.DataFrame, p: dict, cfg: Config) -> pd.DataFrame:
         nav *= 1 + net
         recs.append((dates[k], gross, -fcost, -cost, net, nav, turnover,
                      float(w[w > 0].sum()), float(-w[w < 0].sum()), int((w != 0).sum()), int(dead.sum()),
-                     g_l, g_s, -f_l, -f_s, -c_l, -c_s))
+                     g_l, g_s, -f_l, -f_s, -c_l, -c_s, btc_w, btc_g))
     return pd.DataFrame(recs, columns=["date", "gross_ret", "funding", "cost", "net_ret", "nav", "turnover",
                                        "long_exp", "short_exp", "n_pos", "n_delisted",
                                        "long_gross", "short_gross", "long_funding", "short_funding",
-                                       "long_cost", "short_cost"]).set_index("date")
+                                       "long_cost", "short_cost", "btc_w", "btc_gross"]).set_index("date")

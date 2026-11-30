@@ -153,7 +153,44 @@ def ex_ante_ic(ic: pd.Series | None, index: pd.DatetimeIndex, cfg: Config) -> pd
     return est.reindex(index).fillna(cfg.ic_prior)
 
 
+# =====================================================================
+# BTC 永續 beta 對沖
+# =====================================================================
+def btc_betas(p: dict, cfg: Config) -> pd.DataFrame:
+    """各幣對 BTC 的事前滾動 beta（只用當日及以前的報酬），並往 1 收縮。"""
+    r = p["close"].pct_change(fill_method=None)
+    b = r[cfg.hedge_symbol]
+    w, mp = cfg.hedge_beta_window, cfg.hedge_beta_window // 2
+    cov = r.mul(b, axis=0).rolling(w, min_periods=mp).mean() - \
+        r.rolling(w, min_periods=mp).mean().mul(b.rolling(w, min_periods=mp).mean(), axis=0)
+    beta = cov.div(b.rolling(w, min_periods=mp).var(ddof=0), axis=0)
+    beta = (1 - cfg.hedge_beta_shrink) * beta + cfg.hedge_beta_shrink * 1.0
+    beta[cfg.hedge_symbol] = 1.0
+    return beta.fillna(1.0)
+
+
+def apply_beta_hedge(targets: pd.DataFrame, p: dict, cfg: Config) -> pd.DataFrame:
+    """在每個調倉日，把組合對 BTC 的淨 beta 用 BTC 永續部位抵銷：w_BTC += −hedge_ratio × Σ w_i β_i。
+
+    對沖部位不受 max_weight 限制，也不計入多空 gross 預算；回測中它和一般部位一樣付手續費、衝擊與資金費率。
+    """
+    if cfg.beta_hedge == "none":
+        return targets
+    if cfg.hedge_symbol not in targets.columns:
+        raise ValueError(f"找不到對沖標的 {cfg.hedge_symbol}")
+    beta = btc_betas(p, cfg).reindex(index=targets.index, columns=targets.columns).fillna(1.0)
+    port_beta = (targets * beta).sum(axis=1)
+    out = targets.copy()
+    out[cfg.hedge_symbol] -= cfg.hedge_ratio * port_beta
+    out.attrs["port_beta_pre_hedge"] = port_beta
+    return out
+
+
 def build_targets(sig: pd.DataFrame, p: dict, cfg: Config, ic: pd.Series | None = None) -> pd.DataFrame:
+    return apply_beta_hedge(_build_targets(sig, p, cfg, ic), p, cfg)
+
+
+def _build_targets(sig: pd.DataFrame, p: dict, cfg: Config, ic: pd.Series | None = None) -> pd.DataFrame:
     """在每個調倉日產生目標權重（訊號日 index；回測時再位移 exec_lag）。"""
     r = p["close"].pct_change(fill_method=None)
     vol = r.rolling(20, min_periods=10).std()

@@ -2,6 +2,7 @@
 
 用法:
   python main.py backtest                             # Binance 歷史數據庫（含已下架幣，無倖存者偏差）回測
+  python main.py hedge                                # BTC 永續 beta 對沖 vs 不對沖
   python main.py turnover                             # 降換手實驗（rank 參數 vs 成本感知最佳化器）
   python main.py diagnose                             # 多空腿歸因 / 流動性分組 / 可放空性 / 限制拆解
   python main.py bias                                 # 比較 point-in-time 幣池 vs 倖存者幣池，量化偏差
@@ -262,6 +263,12 @@ def live_signal(cfg: Config, execute: bool, live: bool):
     vol = r.rolling(20, min_periods=10).std().loc[last]
     adv = p["quote_volume"].rolling(20, min_periods=10).mean().loc[last]
     w = signal_to_weights(sig, adv, vol, cfg, shortable=p["shortable"].loc[last])
+    if cfg.beta_hedge != "none":
+        from cq.portfolio import apply_beta_hedge
+        tg = apply_beta_hedge(w.reindex(p["close"].columns).fillna(0.0).to_frame(last).T, p, cfg)
+        print(f"BTC 對沖：組合對 BTC beta {tg.attrs['port_beta_pre_hedge'].iloc[0]:+.3f} → {cfg.hedge_symbol} 加 "
+              f"{tg.loc[last, cfg.hedge_symbol] - w.get(cfg.hedge_symbol, 0.0):+.4f}")
+        w = tg.loc[last]
     w = w[w != 0].sort_values(ascending=False)
     print(f"\n=== 訊號日 {last.date()} | alpha={alpha:g} ===")
     print(pd.DataFrame({"weight": w, "signal_z": sig.reindex(w.index)}).round(4).to_string())
@@ -278,7 +285,7 @@ def live_signal(cfg: Config, execute: bool, live: bool):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("mode", choices=["backtest", "signal", "robust", "bias", "diagnose", "turnover"])
+    ap.add_argument("mode", choices=["backtest", "signal", "robust", "bias", "diagnose", "turnover", "hedge"])
     ap.add_argument("--source", default=None, choices=["binance_archive", "binance", "synthetic"],
                     help="預設：回測類用 binance_archive，signal 用 binance（REST 即時）")
     ap.add_argument("--universe-mode", default=None, choices=["pit", "survivor"])
@@ -310,6 +317,8 @@ def main():
     setup(cfg)
     if a.mode == "backtest":
         backtest(cfg)
+    elif a.mode == "hedge":
+        turnover.run_hedge(cfg)
     elif a.mode == "turnover":
         turnover.run(cfg)
     elif a.mode == "diagnose":
