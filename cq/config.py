@@ -39,6 +39,9 @@ class Config:
     train_window: int = 365            # 滾動訓練窗口（日）
     retrain_every: int = 21            # 每 N 日重新訓練
     alphas: tuple = (1.0, 10.0, 100.0, 1e3, 1e4, 1e5, 1e6)
+    model_type: str = "ridge"          # "ridge" | "ew_sign"（等權重，方向由訓練窗 IC 決定）| "ew_prior"（等權重，方向依因子定義的先驗）
+    drop_correlated: bool = True       # 刪除高相關因子（只用樣本內數據判定）
+    corr_threshold: float = 0.7        # 平均橫截面 rank 相關 |ρ| ≥ 此值視為重複，保留 IS |ICIR| 較高者
     is_ratio: float = 0.6              # 前 60% 為樣本內 (IS)，其餘為樣本外 (OOS)
 
     # ---------- 組合（多空不對稱） ----------

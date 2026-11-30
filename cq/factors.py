@@ -108,3 +108,46 @@ def build_dataset(p: Panel, uni: pd.DataFrame, cfg: Config):
     y = y.stack(future_stack=True).reindex(X.index)
     fwd_l = fwd.stack(future_stack=True).reindex(X.index)
     return X, y, fwd_l, raw
+
+
+def factor_correlation(X: pd.DataFrame, every: int = 7, thresh: float = 0.6):
+    dates = X.index.get_level_values("date").unique()[::every]
+    sub = X[X.index.get_level_values("date").isin(dates)]
+    corr = sub.groupby(level="date").apply(lambda g: g.rank().corr()).groupby(level=1).mean()
+    corr = corr.loc[X.columns, X.columns]
+    pairs = [(a, b, corr.loc[a, b]) for i, a in enumerate(corr.index) for b in corr.columns[i + 1:]
+             if abs(corr.loc[a, b]) >= thresh]
+    pairs = pd.DataFrame(pairs, columns=["因子A", "因子B", "平均rank相關"]).sort_values(
+        "平均rank相關", key=abs, ascending=False)
+    return corr, pairs
+
+
+def select_factors(X: pd.DataFrame, fwd: pd.Series, is_end, cfg: Config) -> tuple[list[str], pd.DataFrame]:
+    """貪婪刪除高相關因子，只用樣本內（≤ is_end）數據。
+
+    1. 依 IS |ICIR|（非重疊取樣）由高到低排序
+    2. 依序檢查：與「已保留」因子的平均 rank 相關 |ρ| 全部 < 門檻才保留，否則刪除並記下被誰取代
+    """
+    from .model import daily_ic
+    d = X.index.get_level_values("date")
+    Xi, fi = X[d <= is_end], fwd[d <= is_end]
+    corr, _ = factor_correlation(Xi)
+    rows = {}
+    for k in X.columns:
+        ic = daily_ic(Xi[k], fi)
+        nov = ic.iloc[::cfg.horizon]
+        rows[k] = {"IS_IC": ic.mean(), "IS_ICIR": nov.mean() / nov.std()}
+    tab = pd.DataFrame(rows).T
+    tab["absICIR"] = tab["IS_ICIR"].abs()
+    tab = tab.sort_values("absICIR", ascending=False)
+    keep, note = [], {}
+    for k in tab.index:
+        clash = [(j, corr.loc[k, j]) for j in keep if abs(corr.loc[k, j]) >= cfg.corr_threshold]
+        if clash:
+            j, r = max(clash, key=lambda x: abs(x[1]))
+            note[k] = f"刪除（與 {j} ρ={r:+.2f}）"
+        else:
+            keep.append(k)
+            note[k] = "保留"
+    tab["決定"] = pd.Series(note)
+    return [k for k in X.columns if k in keep], tab.drop(columns="absICIR")

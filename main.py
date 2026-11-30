@@ -50,12 +50,25 @@ def fmt_table(d: dict[str, dict]) -> str:
     return "\n".join(lines)
 
 
+def _cmp_md(cmp: pd.DataFrame) -> str:
+    d = cmp.copy()
+    for c in d.columns:
+        if "CAGR" in c or "回撤" in c:
+            d[c] = d[c].map(lambda v: f"{v:.2%}")
+        elif "IC" in c and "ICIR" not in c:
+            d[c] = d[c].map(lambda v: f"{v:.4f}")
+        else:
+            d[c] = d[c].map(lambda v: f"{v:.2f}")
+    return d.to_markdown()
+
+
 def backtest(cfg: Config):
     os.makedirs(cfg.out_dir, exist_ok=True)
     p, uni = load_data(cfg)
 
     # ---- 1~4. 因子 → IS 內選 alpha → walk-forward 預測 → 訊號 → 回測 ----
-    res = run_strategy(cfg, p, uni)
+    ds = build_dataset(p, uni, cfg)                       # 全部因子，供模型對照共用
+    res = run_strategy(cfg, p, uni, dataset=ds)
     X, y, fwd, raw = res["X"], res["y"], res["fwd"], res["raw"]
     is_end, alpha, alpha_tab = res["is_end"], res["alpha"], res["alpha_tab"]
     pred, coefs, ic, targets, bt = res["pred"], res["coefs"], res["ic"], res["targets"], res["bt"]
@@ -64,7 +77,7 @@ def backtest(cfg: Config):
 
     # ---- 5. 評估 ----
     r = p["close"].pct_change(fill_method=None)
-    btc = next((c for c in r.columns if c.startswith("BTC")), r.columns[0])
+    btc = "BTCUSDT" if "BTCUSDT" in r.columns else r.columns[0]   # 精確比對，避免抓到 BTCST、BTCDOM
     benches = {"BTC buy&hold": r[btc].reindex(bt.index).fillna(0),
                "EW universe (daily rebal)": r.where(uni.shift(1, fill_value=False)).mean(axis=1).reindex(bt.index).fillna(0)}
     is_m, oos_m = bt.index <= is_end, bt.index > is_end
@@ -93,6 +106,36 @@ def backtest(cfg: Config):
         s = ev.perf_stats(b2["net_ret"][b2.index > is_end])
         sens[f"成本×{mult}"] = {"Sharpe": s["Sharpe"], "CAGR": s["CAGR"], "最大回撤": s["最大回撤"]}
 
+    # ---- 模型對照：同一切點、同一組合規則，只換因子合成方式 ----
+    from dataclasses import replace
+    log.info("model comparison ...")
+    variants = {
+        f"Ridge（{len(res['factors'])} 因子，主模型）": res,
+        f"Ridge（全部 {ds[0].shape[1]} 因子，不刪相關）": run_strategy(replace(cfg, drop_correlated=False), p, uni,
+                                                                 dataset=ds, is_end=is_end),
+        "等權重（訓練窗 IC 定方向）": run_strategy(replace(cfg, model_type="ew_sign"), p, uni, dataset=ds,
+                                          is_end=is_end, factors=res["factors"]),
+        "等權重（先驗方向）": run_strategy(replace(cfg, model_type="ew_prior"), p, uni, dataset=ds,
+                                     is_end=is_end, factors=res["factors"]),
+    }
+    cmp_rows = {}
+    for name, v in variants.items():
+        b, i = v["bt"], v["ic"]
+        si, so = ev.perf_stats(b["net_ret"][b.index <= is_end], b), ev.perf_stats(b["net_ret"][b.index > is_end], b)
+        io = i[i.index > is_end]
+        cmp_rows[name] = {"IS IC": i[i.index <= is_end].mean(), "OOS IC": io.mean(),
+                          "OOS ICIR(非重疊)": io.iloc[::cfg.horizon].mean() / io.iloc[::cfg.horizon].std(),
+                          "IS Sharpe": si["Sharpe"], "OOS Sharpe": so["Sharpe"], "OOS 毛Sharpe": so["毛報酬 Sharpe"],
+                          "OOS CAGR": so["CAGR"], "OOS 最大回撤": so["最大回撤"], "OOS 年化換手": so["年化換手(單邊)"]}
+    cmp = pd.DataFrame(cmp_rows).T
+    base_name = list(variants)[0]
+    ew_best = cmp.loc[[k for k in cmp.index if k.startswith("等權重")], "IS Sharpe"].idxmax()   # 只用 IS 挑代表
+    ridge_wins = cmp.loc[base_name, "OOS Sharpe"] > cmp.loc[ew_best, "OOS Sharpe"]
+    cmp_verdict = (f"Ridge OOS Sharpe {cmp.loc[base_name, 'OOS Sharpe']:.2f} vs 等權重基準（{ew_best}，依 IS 選出）"
+                   f" {cmp.loc[ew_best, 'OOS Sharpe']:.2f} → " +
+                   ("Ridge 有增加價值" if ridge_wins else "**Ridge 沒有贏過等權重，建議改用較簡單的等權重合成**"))
+    ftab_sel = res["factor_tab"]
+
     ev.plot_report(bt, benches, ic, q_is, q_oos, coefs, is_end, os.path.join(cfg.out_dir, "report.png"))
     mean_coef = coefs.mean().sort_values()
 
@@ -111,6 +154,11 @@ def backtest(cfg: Config):
 
 OOS 對等權幣池 beta：**{oos_beta:.2f}**（多空不對稱 → 帶淨多頭曝險，屬設計取捨）
 
+## 模型對照（等權重基準）
+{_cmp_md(cmp)}
+
+{cmp_verdict}
+
 ## 合成訊號 IC
 {fmt_table(ics)}
 
@@ -126,6 +174,9 @@ OOS 對等權幣池 beta：**{oos_beta:.2f}**（多空不對稱 → 帶淨多頭
 ## Ridge 超參數選擇（僅 IS）
 {alpha_tab.to_markdown(floatfmt='.4f')}
 
+## 高相關因子刪除（僅用 IS；|ρ| ≥ {cfg.corr_threshold}，保留 |ICIR| 較高者）
+{ftab_sel.to_markdown(floatfmt='.4f') if ftab_sel is not None else '未啟用（drop_correlated=False）'}
+
 ## 單因子 rank IC（IS 排序；OOS 欄僅供參考，未參與任何選擇）
 {ftab.to_markdown(floatfmt='.4f')}
 
@@ -137,7 +188,7 @@ OOS 對等權幣池 beta：**{oos_beta:.2f}**（多空不對稱 → 帶淨多頭
     with open(os.path.join(cfg.out_dir, "report.md"), "w") as fh:
         fh.write(md)
     with open(os.path.join(cfg.out_dir, "summary.json"), "w") as fh:
-        json.dump({"config": cfg.to_dict(), "alpha": alpha, "perf": perf, "ic": ics, "oos_beta": oos_beta},
+        json.dump({"config": cfg.to_dict(), "alpha": alpha, "factors": res["factors"], "perf": perf, "ic": ics, "oos_beta": oos_beta},
                   fh, ensure_ascii=False, indent=2, default=float)
     print(md.split("## Ridge 超參數")[0])
     log.info("outputs → %s/", cfg.out_dir)
@@ -194,11 +245,15 @@ def live_signal(cfg: Config, execute: bool, live: bool):
     tr = y.notna() & (dates <= last - purge) & (dates > last - purge - pd.Timedelta(days=cfg.train_window))
     alpha = float(np.median(cfg.alphas))
     sp = os.path.join(cfg.out_dir, "summary.json")
+    factors = list(X.columns)
     if os.path.exists(sp):
-        alpha = json.load(open(sp))["alpha"]
-    m = Ridge(alpha=alpha).fit(X[tr].values, y[tr].values)
+        js = json.load(open(sp))
+        alpha, factors = js["alpha"], js.get("factors", factors)   # 沿用回測時在 IS 選出的 α 與因子
+    X = X[factors]
+    from cq.model import fit_coefs
+    coef, b0 = fit_coefs(X[tr].values, y[tr].values, cfg.model_type, alpha)
     recent = dates > last - pd.Timedelta(days=cfg.signal_smoothing * 3)
-    pred = pd.Series(m.predict(X[recent].values), index=X.index[recent])
+    pred = pd.Series(X[recent].values @ coef + b0, index=X.index[recent])
     sig = smooth_signal(pred, cfg).loc[last]
 
     r = p["close"].pct_change(fill_method=None)

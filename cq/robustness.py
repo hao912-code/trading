@@ -15,7 +15,7 @@ from scipy import stats
 
 from .config import Config
 from .data import load_data
-from .factors import forward_return
+from .factors import forward_return, factor_correlation
 from .model import daily_ic
 from .pipeline import run_strategy
 from .portfolio import smooth_signal, build_targets
@@ -55,7 +55,7 @@ def parameter_sweep(cfg: Config, p, uni, base: dict, sweep: dict = SWEEP) -> pd.
             else:
                 c2 = replace(cfg, **{param: v})
                 if param in MODEL_PARAMS:
-                    res = run_strategy(c2, p, uni, alpha=alpha, is_end=is_end)
+                    res = run_strategy(c2, p, uni, alpha=alpha, is_end=is_end, factors=base["factors"])
                     bt, ic = res["bt"], res["ic"]
                 else:
                     targets = build_targets(smooth_signal(base["pred"], c2), p, c2)
@@ -105,7 +105,7 @@ def yearly_table(ic: pd.Series, bt: pd.DataFrame, is_end, horizon: int) -> pd.Da
 def regime_table(p, uni, ic: pd.Series, bt: pd.DataFrame) -> pd.DataFrame:
     """市況全部用當時已知資訊判定（ex ante），避免事後分組。"""
     close = p["close"]
-    btc = next((c for c in close.columns if c.startswith("BTC")), close.columns[0])
+    btc = "BTCUSDT" if "BTCUSDT" in close.columns else close.columns[0]   # 精確比對，避免抓到 BTCST、BTCDOM
     trend = np.where(close[btc] > close[btc].rolling(200, min_periods=100).mean(), "BTC>MA200(多頭)", "BTC<MA200(空頭)")
     trend = pd.Series(trend, index=close.index).where(close[btc].rolling(200, min_periods=100).mean().notna())
     mret = close.pct_change(fill_method=None).where(uni.shift(1, fill_value=False)).mean(axis=1)
@@ -147,18 +147,6 @@ def coef_stability(coefs: pd.DataFrame) -> pd.DataFrame:
                       "一致性": np.maximum(pos, 1 - pos)})
     t["判定"] = np.where(t["一致性"] >= 0.7, "✓ 穩定", "⚠ 不穩")
     return t.sort_values("一致性", ascending=False)
-
-
-def factor_correlation(X: pd.DataFrame, every: int = 7, thresh: float = 0.6):
-    dates = X.index.get_level_values("date").unique()[::every]
-    sub = X[X.index.get_level_values("date").isin(dates)]
-    corr = sub.groupby(level="date").apply(lambda g: g.rank().corr()).groupby(level=1).mean()
-    corr = corr.loc[X.columns, X.columns]
-    pairs = [(a, b, corr.loc[a, b]) for i, a in enumerate(corr.index) for b in corr.columns[i + 1:]
-             if abs(corr.loc[a, b]) >= thresh]
-    pairs = pd.DataFrame(pairs, columns=["因子A", "因子B", "平均rank相關"]).sort_values(
-        "平均rank相關", key=abs, ascending=False)
-    return corr, pairs
 
 
 def ic_decay(pred: pd.Series, p, uni, cfg: Config, is_end, horizons=(1, 3, 5, 10, 20)) -> pd.DataFrame:

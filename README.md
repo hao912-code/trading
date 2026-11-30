@@ -5,8 +5,8 @@ cq/
   config.py      初始設定（所有參數）+ setup()（亂數種子、logging）
   archive.py     Binance 歷史數據庫（data.binance.vision，含已下架幣）：S3 列表、zip 解析、代號重複使用拆分、現貨↔永續代號對應
   data.py        Binance API 串接（現貨K線、永續資金費率、分頁/限流/重試/快取）、合成數據、清洗、動態幣池
-  factors.py     18 個因子（動量/反轉/波動/偏態/beta/流動性/量價/資金費率）、MAD 去極值 + z-score、rank-gauss 標籤
-  model.py       Ridge walk-forward（滾動窗 + purge 防洩漏）、IS 內選 alpha、rank IC
+  factors.py     18 個因子；IS 內刪除高相關因子（|ρ|≥0.7 保留 |ICIR| 較高者）（動量/反轉/波動/偏態/beta/流動性/量價/資金費率）、MAD 去極值 + z-score、rank-gauss 標籤
+  model.py       walk-forward（滾動窗 + purge 防洩漏）：Ridge / 等權重（IC 定方向）/ 等權重（先驗方向）、IS 內選 alpha、rank IC
   portfolio.py   交易訊號判斷：EMA 平滑、多空不對稱、緩衝帶、權重上限
   backtest.py    權重漂移、手續費 + 價差 + √衝擊成本、資金費率、部分調倉、下架處理
   evaluation.py  Sharpe/回撤/換手/成本拖累、IC/ICIR、分層報酬、單因子 IC、圖表
@@ -47,3 +47,9 @@ BINANCE_API_KEY=... BINANCE_API_SECRET=... python main.py signal --execute   # �
 - 參數掃描一次只動一個參數，**只看樣本內**；基準值是最高、而且鄰近值掉到一半以下的話，判定為「尖峰」（過擬合警訊）
 - DSR 的試驗次數 N = 掃描組數 + α 候選數 + `Config.n_trials_extra`。研究時手動試過的設定請誠實填進 `n_trials_extra`
 - 判讀門檻：OOS bootstrap Sharpe 2.5% 分位 > 0、DSR > 0.95、Newey-West alpha t 值 > 2、係數符號一致性 ≥ 70%
+
+## 模型對照與因子篩選
+- `backtest` 報告內含「模型對照」：主模型 vs 不刪相關因子的 Ridge vs 兩種等權重合成，同一切點、同一組合規則
+- 等權重基準的代表依 **IS Sharpe** 選出，再比 OOS，避免用 OOS 挑基準
+- `Config.model_type` 可直接切成 `ew_sign` / `ew_prior`；`drop_correlated=False` 關閉因子刪除
+- `signal` 模式會沿用回測在 IS 選出的 α 與因子清單（`output/summary.json`）
