@@ -20,7 +20,10 @@ log = logging.getLogger(__name__)
 Panel = Dict[str, pd.DataFrame]
 
 STABLES = {"USDC", "BUSD", "TUSD", "FDUSD", "DAI", "USDP", "USDD", "PYUSD", "EUR", "AEUR",
-           "UST", "USTC", "PAX", "SUSD", "GUSD", "USD1", "XUSD", "BFUSD", "EURI", "WBTC", "WBETH"}
+           "UST", "USTC", "PAX", "SUSD", "GUSD", "USD1", "XUSD", "BFUSD", "EURI", "WBTC", "WBETH",
+           # 2025 起新增的穩定幣與法幣
+           "USDE", "USDS", "USD0", "RLUSD", "U", "EURC", "FRAX", "LUSD", "GBP", "AUD", "BRL", "TRY"}
+COMMODITY = {"PAXG", "XAUT"}          # 黃金代幣：低波動來自黃金本身，會被低波動因子誤選
 LEVERAGED_SUFFIX = ("UP", "DOWN", "BULL", "BEAR")
 
 
@@ -227,6 +230,17 @@ def clean_panel(panel: Panel, cfg: Config) -> Panel:
     p = {k: v.sort_index().reindex(idx) for k, v in panel.items()}
     # 原始資金費率是否存在 = 當時是否有永續合約可放空（必須在補值前記錄）
     p["has_perp"] = p["funding"].notna()
+    # 資金費率月檔要到月底才產生 → 最後一筆資金費率之後的日子，沿用最後狀態（仍有永續），
+    # 費率以各幣最近 30 日平均估計；否則最近一個月會被誤判為「沒有永續、不能空、不付費率」
+    has_f = p["funding"].notna().any(axis=1)
+    if has_f.any():
+        lf = has_f[has_f].index.max()
+        tail = p["funding"].index > lf
+        if tail.any():
+            p["has_perp"].loc[tail] = p["has_perp"].loc[lf].values
+            est = p["funding"].loc[:lf].tail(30).mean()
+            p["funding"].loc[tail] = np.where(p["has_perp"].loc[tail], est.values, np.nan)
+            log.info("funding: %s 之後 %d 天沿用最後永續狀態，費率以 30 日均值估計", lf.date(), int(tail.sum()))
     # 價格：只補「上市期間內」的小缺口（≤3 天），不延伸到下架之後，避免製造假價格
     for k in ["open", "high", "low", "close"]:
         p[k] = p[k].ffill(limit=3, limit_area="inside")
@@ -258,6 +272,12 @@ def build_universe(p: Panel, cfg: Config) -> pd.DataFrame:
     adv20 = p["quote_volume"].rolling(20, min_periods=10).mean()
     adv30 = p["quote_volume"].rolling(30, min_periods=15).mean()
     base = (age >= cfg.min_history) & (adv20 >= cfg.min_dollar_vol) & close.notna()
+    # 排除掛鉤資產：名單（穩定幣、法幣、黃金代幣）＋ 數據判定（60 日波動過低，攔截名單外的新穩定幣）
+    q = cfg.quote
+    names = [c.split("~")[0] for c in close.columns]
+    pegged_name = pd.Series([n.endswith(q) and n[: -len(q)] in (STABLES | COMMODITY) for n in names], index=close.columns)
+    vol60 = close.pct_change(fill_method=None).rolling(60, min_periods=30).std()
+    base &= ~pegged_name.values[None, :] & ~(vol60 < cfg.min_vol)
 
     if cfg.universe_mode == "survivor":
         # 舊做法（有偏）：只看「今天還活著」的幣，依最近 30 日成交額取前 N，再套到整段歷史
@@ -278,7 +298,8 @@ def build_universe(p: Panel, cfg: Config) -> pd.DataFrame:
     return base & member
 
 
-def load_data(cfg: Config) -> tuple[Panel, pd.DataFrame]:
+def load_data(cfg: Config, allow_lockbox: bool = False) -> tuple[Panel, pd.DataFrame]:
+    """allow_lockbox=False（研究模式預設）時，截掉 lockbox_start 之後的數據。只有 signal 與 lockbox 模式可以看。"""
     if cfg.source == "binance_archive":
         from .archive import load_binance_archive
         raw = load_binance_archive(cfg, STABLES, LEVERAGED_SUFFIX)
@@ -291,6 +312,11 @@ def load_data(cfg: Config) -> tuple[Panel, pd.DataFrame]:
         raw = load_synthetic(cfg)
     else:
         raise ValueError(cfg.source)
+    if cfg.lockbox_start and not allow_lockbox:
+        cut = pd.Timestamp(cfg.lockbox_start)
+        n_hidden = int((raw["close"].index >= cut).sum())
+        raw = {k: v.loc[v.index < cut] for k, v in raw.items()}
+        log.info("lock-box: %s 起的數據已隱藏（%d 天）", cut.date(), n_hidden)
     p = clean_panel(raw, cfg)
     uni = build_universe(p, cfg)
     p["shortable"] = p["has_perp"] if cfg.short_requires_perp else p["close"].notna()

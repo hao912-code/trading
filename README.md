@@ -8,6 +8,7 @@ cq/
   factors.py     18 個因子；IS 內刪除高相關因子（|ρ|≥0.7 保留 |ICIR| 較高者）（動量/反轉/波動/偏態/beta/流動性/量價/資金費率）、MAD 去極值 + z-score、rank-gauss 標籤
   model.py       walk-forward（滾動窗 + purge 防洩漏）：Ridge / 等權重（IC 定方向）/ 等權重（先驗方向）、IS 內選 alpha、rank IC
   portfolio.py   交易訊號判斷：EMA 平滑、多空不對稱、緩衝帶、權重上限；成本感知最佳化器（portfolio_method=optimizer）
+  lockbox.py     候選登記（IS 選擇、凍結設定/α/因子、程式碼雜湊、成功標準）與鎖箱期評估（每次打開都記錄）
   turnover.py    降換手實驗：rank 參數組合 vs 最佳化器成本厭惡倍數，只用 IS 挑選
   backtest.py    權重漂移、手續費 + 價差 + √衝擊成本、資金費率、部分調倉、下架處理
   evaluation.py  Sharpe/回撤/換手/成本拖累、IC/ICIR、分層報酬、單因子 IC、圖表
@@ -23,6 +24,9 @@ main.py          backtest / signal 兩種模式
 pip install -r requirements.txt
 python main.py backtest                            # 歷史數據庫（含已下架幣）回測
 python main.py hedge                               # BTC 永續 beta 對沖 vs 不對沖 → hedge.md/png
+python main.py register                            # 登記 H=20 候選並設定鎖箱期 → lockbox/registration.json
+python main.py signal --registered                 # 紙上交易：登記候選的最新目標部位
+python main.py lockbox                             # 鎖箱期滿 180 天後評估一次
 python main.py turnover                            # 降換手實驗 → turnover.md/png
 python main.py backtest --set horizon=10           # 用 --set 覆寫任一 Config 參數
 python main.py diagnose                            # 預測能力在哪裡、為什麼賺不到 → diagnostics.md/png
@@ -72,3 +76,14 @@ BINANCE_API_KEY=... BINANCE_API_SECRET=... python main.py signal --execute   # �
 - 預設開啟是風險設計上的選擇（策略目標是市場中性），不是因為 OOS 績效較好
 - 注意：`diagnose` 的多空腿歸因會把 BTC 對沖部位算進空頭腿（回測另有 `btc_w`、`btc_gross` 欄位可單獨查看）
 - 真實數據：對沖後對 BTC 的 beta 全部降到約 0；IS（BTC 上漲期）Sharpe 全部下降、OOS（下跌期）全部上升 —— 這是方向性曝險被移除的預期結果，不是 alpha
+
+## 候選登記與鎖箱期
+- **為什麼從未來開始**：2025-01 之後的 OOS 已被反覆查看，歷史上沒有乾淨的區段；鎖箱期從 **2026-11-30** 起，所有研究模式（backtest/robust/…）自動看不到這之後的數據
+- **登記候選 `h20_lowfreq`**：H=20、訊號平滑 5 日、BTC 對沖；在事先宣告的 6 組（調倉 5/10/20 日 × rank/最佳化器）中只用 IS 淨 Sharpe 選出，α 與因子清單一併凍結
+- **成功標準（事先寫定）**：淨 Sharpe > 0、平均 IC > 0.05、換手 ≤ IS×1.5、最大回撤 ≤ IS×1.5
+- **防竄改**：`lockbox/registration.json` 存設定雜湊與程式碼雜湊並 commit；`lockbox` 模式一律用登記設定、忽略命令列覆寫，未滿 180 天拒絕打開，每次打開記錄在 `openings.json`
+- **紙上交易**：每天執行 `signal --registered`，它與鎖箱評估跑的是同一條流程
+
+## 幣池排除項目
+- 穩定幣、法幣（含 2025 起的 USDE、RLUSD、U 等）、黃金代幣（PAXG、XAUT），以及 60 日波動 < 0.5% 的掛鉤資產
+- 已知未處理：代幣化股票（例如 CRCLB）目前仍可能入池

@@ -2,6 +2,8 @@
 
 用法:
   python main.py backtest                             # Binance 歷史數據庫（含已下架幣，無倖存者偏差）回測
+  python main.py register                             # 在 IS 選出 H=20 候選並凍結登記、設定鎖箱期起點
+  python main.py lockbox                              # 鎖箱期滿 180 天後，用登記設定評估一次
   python main.py hedge                                # BTC 永續 beta 對沖 vs 不對沖
   python main.py turnover                             # 降換手實驗（rank 參數 vs 成本感知最佳化器）
   python main.py diagnose                             # 多空腿歸因 / 流動性分組 / 可放空性 / 限制拆解
@@ -9,6 +11,7 @@
   python main.py backtest --source synthetic          # 無網路時用合成數據驗證管線
   python main.py robust                               # 參數敏感度 / 穩定性 / bootstrap + DSR
   python main.py signal   --source binance            # 產生最新目標部位（dry-run 下單單）
+  python main.py signal --registered                  # 紙上交易：登記候選的最新目標部位（與鎖箱評估同一流程）
   python main.py signal   --source binance --execute  # 送到測試網（需 API key）
 """
 from __future__ import annotations
@@ -29,7 +32,7 @@ from cq.model import walk_forward, daily_ic, select_alpha
 from cq.portfolio import smooth_signal, build_targets, signal_to_weights
 from cq.backtest import run_backtest
 from cq.pipeline import run_strategy
-from cq import robustness, diagnostics, turnover
+from cq import robustness, diagnostics, turnover, lockbox
 from cq import evaluation as ev
 
 log = logging.getLogger("main")
@@ -238,10 +241,38 @@ def survivorship_bias(cfg: Config):
     print(md)
 
 
+def registered_signal(lockbox_dir: str, execute: bool, live: bool):
+    """紙上交易／實盤：用登記凍結的設定、α 與因子，跑與鎖箱評估完全相同的流程，取最新一期目標權重。"""
+    from cq.exchange import FuturesTrader
+    reg = json.load(open(os.path.join(lockbox_dir, "registration.json")))
+    c = Config(**{**reg["config"], "alphas": tuple(reg["config"]["alphas"])})
+    if lockbox.config_hash(c) != reg["config_hash"]:
+        raise SystemExit("設定雜湊不符：registration.json 可能被修改過")
+    p, uni = load_data(c, allow_lockbox=True)
+    res = run_strategy(c, p, uni, alpha=reg["frozen_alpha"], is_end=pd.Timestamp(reg["is_end"]),
+                       factors=reg["frozen_factors"])
+    tg = res["targets"]
+    d = tg.index[-1]
+    last = p["close"].index[-1]
+    nxt = d + pd.Timedelta(days=c.rebalance_every)
+    w = tg.loc[d]
+    w = w[w.abs() > 1e-6].sort_values(ascending=False)
+    print(f"\n=== 登記候選 {reg['candidate']}（{reg['variant']}）｜數據至 {last.date()} ===")
+    print(f"最新調倉訊號日 {d.date()}（{c.exec_lag} 日後收盤執行）；下一次訊號日 {nxt.date()}")
+    if d < last:
+        print("今天不是調倉日：維持既有部位，以下為目前應持有的目標權重")
+    print(w.round(4).to_frame("weight").to_string())
+    print(f"多頭 {w[w > 0].sum():.2f}  空頭 {-w[w < 0].sum():.2f}（含 {c.hedge_symbol} 對沖 {w.get(c.hedge_symbol, 0):+.3f}）")
+    trader = FuturesTrader(live=live, dry_run=not execute)
+    equity, qty = (trader.equity_and_positions() if execute else (c.capital, None))
+    orders = trader.rebalance(w, p["close"].loc[last], equity, qty)
+    print(orders.to_string() if not orders.empty else "no orders")
+
+
 def live_signal(cfg: Config, execute: bool, live: bool):
     """用全部已實現標籤重新訓練，對最新一日產生目標權重與下單單。"""
     from cq.exchange import FuturesTrader
-    p, uni = load_data(cfg)
+    p, uni = load_data(cfg, allow_lockbox=True)          # 實盤需要最新數據
     X, y, fwd, _ = build_dataset(p, uni, cfg)
     dates = X.index.get_level_values("date")
     last = dates.max()
@@ -286,7 +317,7 @@ def live_signal(cfg: Config, execute: bool, live: bool):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("mode", choices=["backtest", "signal", "robust", "bias", "diagnose", "turnover", "hedge"])
+    ap.add_argument("mode", choices=["backtest", "signal", "robust", "bias", "diagnose", "turnover", "hedge", "register", "lockbox"])
     ap.add_argument("--source", default=None, choices=["binance_archive", "binance", "synthetic"],
                     help="預設：回測類用 binance_archive，signal 用 binance（REST 即時）")
     ap.add_argument("--universe-mode", default=None, choices=["pit", "survivor"])
@@ -296,6 +327,8 @@ def main():
     ap.add_argument("--out", default=None)
     ap.add_argument("--set", action="append", default=[], metavar="KEY=VALUE",
                     help="覆寫任一 Config 參數，可重複，例如 --set horizon=10 --set portfolio_method=optimizer")
+    ap.add_argument("--registered", action="store_true", help="signal：改用 lockbox/registration.json 登記的候選設定（紙上交易用）")
+    ap.add_argument("--force", action="store_true", help="register：覆寫既有登記；lockbox：未滿最低天數也打開")
     ap.add_argument("--execute", action="store_true", help="真的送單（預設測試網）")
     ap.add_argument("--live", action="store_true", help="使用正式網（危險）")
     a = ap.parse_args()
@@ -318,6 +351,10 @@ def main():
     setup(cfg)
     if a.mode == "backtest":
         backtest(cfg)
+    elif a.mode == "register":
+        lockbox.register(cfg, force=a.force)
+    elif a.mode == "lockbox":
+        lockbox.open_lockbox(cfg, force=a.force)
     elif a.mode == "hedge":
         turnover.run_hedge(cfg)
     elif a.mode == "turnover":
@@ -328,6 +365,8 @@ def main():
         survivorship_bias(cfg)
     elif a.mode == "robust":
         robustness.run(cfg)
+    elif a.registered:
+        registered_signal(cfg.lockbox_dir, a.execute, a.live)
     else:
         live_signal(cfg, a.execute, a.live)
 

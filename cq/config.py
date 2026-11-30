@@ -28,6 +28,7 @@ class Config:
     # ---------- 股票池（幣池）過濾 ----------
     min_history: int = 90              # 上市未滿 N 天不納入（避免新幣異常波動）
     min_dollar_vol: float = 5e6        # 20 日平均成交額門檻 (USDT)
+    min_vol: float = 0.005             # 60 日日波動 < 0.5% 視為掛鉤資產（新穩定幣等），排除於幣池
     universe_mode: str = "pit"         # "pit"：每個時點用「當時」成交額排名；"survivor"：用今天還活著的前 N 名（舊做法，僅供量化偏差）
     universe_size: int = 40            # 每期幣池取前 N 名（依 30 日平均成交額）
     universe_reconstitute: str = "ME"  # 幣池每月重組一次（月底排名，次月生效），降低換手
@@ -74,6 +75,11 @@ class Config:
     half_spread_bps: float = 2.0       # 半個買賣價差
     impact_coef: float = 0.1           # 衝擊成本 = coef * sqrt(交易額 / ADV)
     default_funding_bps_day: float = 3.0  # 保留參數：資金費率抓取失敗時的保守估計（目前無永續者以現貨持有、費率為 0）
+
+    # ---------- 鎖箱期（lock-box） ----------
+    lockbox_start: str | None = "2026-11-30"  # 此日（含）之後的數據，所有研究模式都看不到；只有 lockbox 模式能打開
+    lockbox_min_days: int = 180        # 鎖箱期至少累積 N 天才允許打開
+    lockbox_dir: str = "lockbox"
 
     # ---------- 穩健性 ----------
     n_trials_extra: int = 30           # 研究過程中「手動」試過但未記錄於掃描的設定數（誠實申報，影響 DSR）
