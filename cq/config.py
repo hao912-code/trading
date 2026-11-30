@@ -76,7 +76,7 @@ class Config:
     default_funding_bps_day: float = 3.0  # 保留參數：資金費率抓取失敗時的保守估計（目前無永續者以現貨持有、費率為 0）
 
     # ---------- 穩健性 ----------
-    n_trials_extra: int = 0            # 研究過程中「手動」試過但未記錄於掃描的設定數（誠實申報，影響 DSR）
+    n_trials_extra: int = 30           # 研究過程中「手動」試過但未記錄於掃描的設定數（誠實申報，影響 DSR）
 
     seed: int = 42
     out_dir: str = "output"
