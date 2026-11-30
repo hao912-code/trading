@@ -49,9 +49,13 @@ CRITERIA = {
 }
 
 
+STRATEGY_MODULES = ["config", "data", "archive", "factors", "model", "portfolio", "backtest", "pipeline"]
+
+
 def code_hash(root: str = ".") -> str:
+    """只雜湊會影響策略結果的模組（數據、因子、模型、組合、回測）；報告、記錄、診斷類程式不計入。"""
     h = hashlib.sha256()
-    for f in sorted(glob.glob(os.path.join(root, "cq", "*.py")) + [os.path.join(root, "main.py")]):
+    for f in [os.path.join(root, "cq", f"{m}.py") for m in STRATEGY_MODULES]:
         h.update(os.path.basename(f).encode())
         h.update(open(f, "rb").read())
     return h.hexdigest()[:16]
@@ -154,6 +158,18 @@ def register(cfg: Config, force: bool = False):
         fh.write(md)
     print(md)
     return reg
+
+
+def load_registered(lockbox_dir: str) -> tuple[dict, Config]:
+    """讀取登記檔並重建凍結的 Config；設定雜湊不符則拒絕。"""
+    path = os.path.join(lockbox_dir, "registration.json")
+    if not os.path.exists(path):
+        raise SystemExit("尚未登記候選，請先執行 python main.py register")
+    reg = json.load(open(path))
+    c = Config(**{**reg["config"], "alphas": tuple(reg["config"]["alphas"])})
+    if config_hash(c) != reg["config_hash"]:
+        raise SystemExit("設定雜湊不符：registration.json 可能被修改過")
+    return reg, c
 
 
 # =====================================================================

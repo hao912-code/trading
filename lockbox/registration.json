@@ -1,7 +1,7 @@
 {
   "candidate": "h20_lowfreq",
   "variant": "每5日 optimizer×2",
-  "registered_at_utc": "2026-11-30T17:47:54+00:00",
+  "registered_at_utc": "2026-11-30T17:51:45+00:00",
   "data_last_date": "2026-11-29",
   "lockbox_start": "2026-11-30",
   "lockbox_min_days": 180,
@@ -162,5 +162,5 @@
     "out_dir": "output_real"
   },
   "config_hash": "88201a3cc5ac9e3d",
-  "code_hash": "1f0836e716e159fd"
+  "code_hash": "791fa0aa50046d44"
 }

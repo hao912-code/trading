@@ -26,6 +26,7 @@ python main.py backtest                            # 歷史數據庫（含已下
 python main.py hedge                               # BTC 永續 beta 對沖 vs 不對沖 → hedge.md/png
 python main.py register                            # 登記 H=20 候選並設定鎖箱期 → lockbox/registration.json
 python main.py signal --registered                 # 紙上交易：登記候選的最新目標部位
+python main.py paper                               # 紙上交易記錄（只追加）→ paper/*.csv
 python main.py lockbox                             # 鎖箱期滿 180 天後評估一次
 python main.py turnover                            # 降換手實驗 → turnover.md/png
 python main.py backtest --set horizon=10           # 用 --set 覆寫任一 Config 參數
@@ -82,7 +83,11 @@ BINANCE_API_KEY=... BINANCE_API_SECRET=... python main.py signal --execute   # �
 - **登記候選 `h20_lowfreq`**：H=20、訊號平滑 5 日、BTC 對沖；在事先宣告的 6 組（調倉 5/10/20 日 × rank/最佳化器）中只用 IS 淨 Sharpe 選出，α 與因子清單一併凍結
 - **成功標準（事先寫定）**：淨 Sharpe > 0、平均 IC > 0.05、換手 ≤ IS×1.5、最大回撤 ≤ IS×1.5
 - **防竄改**：`lockbox/registration.json` 存設定雜湊與程式碼雜湊並 commit；`lockbox` 模式一律用登記設定、忽略命令列覆寫，未滿 180 天拒絕打開，每次打開記錄在 `openings.json`
-- **紙上交易**：每天執行 `signal --registered`，它與鎖箱評估跑的是同一條流程
+- **紙上交易**：GitHub Actions（`.github/workflows/paper-trading.yml`）每天 06:17 UTC 執行 `python main.py paper`，並把 `paper/` 的新紀錄 commit 回 repo；也可在 Actions 頁面手動觸發
+  - `daily.csv` 鎖箱期每日模擬損益（NAV 以鎖箱起點 = 1）、`targets.csv` 每期目標權重、`orders.csv` 模擬下單、`runs.csv` 每次執行紀錄、`discrepancies.csv` 重算與既有紀錄不一致處
+  - 只追加、不覆寫；重算結果若與既有紀錄不同（數據回補或程式修改），只記錄差異
+  - 執行時刻意不印績效。**鎖箱打開前請不要依據這些檔案的績效調整策略**
+  - 程式碼雜湊只涵蓋影響策略結果的模組（config/data/archive/factors/model/portfolio/backtest/pipeline）；改到它們，`runs.csv` 會標記 `code_changed_since_registration`
 
 ## 幣池排除項目
 - 穩定幣、法幣（含 2025 起的 USDE、RLUSD、U 等）、黃金代幣（PAXG、XAUT），以及 60 日波動 < 0.5% 的掛鉤資產

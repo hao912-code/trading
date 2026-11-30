@@ -3,6 +3,7 @@
 用法:
   python main.py backtest                             # Binance 歷史數據庫（含已下架幣，無倖存者偏差）回測
   python main.py register                             # 在 IS 選出 H=20 候選並凍結登記、設定鎖箱期起點
+  python main.py paper                                # 紙上交易記錄（只追加）→ paper/*.csv，排程每日執行
   python main.py lockbox                              # 鎖箱期滿 180 天後，用登記設定評估一次
   python main.py hedge                                # BTC 永續 beta 對沖 vs 不對沖
   python main.py turnover                             # 降換手實驗（rank 參數 vs 成本感知最佳化器）
@@ -32,7 +33,7 @@ from cq.model import walk_forward, daily_ic, select_alpha
 from cq.portfolio import smooth_signal, build_targets, signal_to_weights
 from cq.backtest import run_backtest
 from cq.pipeline import run_strategy
-from cq import robustness, diagnostics, turnover, lockbox
+from cq import robustness, diagnostics, turnover, lockbox, paper
 from cq import evaluation as ev
 
 log = logging.getLogger("main")
@@ -317,7 +318,7 @@ def live_signal(cfg: Config, execute: bool, live: bool):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("mode", choices=["backtest", "signal", "robust", "bias", "diagnose", "turnover", "hedge", "register", "lockbox"])
+    ap.add_argument("mode", choices=["backtest", "signal", "robust", "bias", "diagnose", "turnover", "hedge", "register", "lockbox", "paper"])
     ap.add_argument("--source", default=None, choices=["binance_archive", "binance", "synthetic"],
                     help="預設：回測類用 binance_archive，signal 用 binance（REST 即時）")
     ap.add_argument("--universe-mode", default=None, choices=["pit", "survivor"])
@@ -351,6 +352,8 @@ def main():
     setup(cfg)
     if a.mode == "backtest":
         backtest(cfg)
+    elif a.mode == "paper":
+        paper.run(cfg.lockbox_dir)
     elif a.mode == "register":
         lockbox.register(cfg, force=a.force)
     elif a.mode == "lockbox":
