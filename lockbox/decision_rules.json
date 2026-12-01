@@ -1,0 +1,62 @@
+{
+  "version": 1,
+  "written_at_utc": "2026-12-01",
+  "written_before_lockbox_opened": true,
+  "lockbox_days_at_writing": 1,
+  "pnl_viewed_at_writing": false,
+  "candidate": "h20_lowfreq",
+  "lockbox_decision": {
+    "note": "鎖箱只打開一次。登記的 4 項成功標準全過才可能上線；未過時依原因分類，決定下一步",
+    "signal_failed_if_mean_ic_below": 0.05,
+    "strong_pass_sharpe": 1.0,
+    "strong_pass_capital_frac": 0.1,
+    "weak_pass_capital_frac": 0.05
+  },
+  "live_stages": [
+    {
+      "stage": 1,
+      "capital_frac": 0.1,
+      "min_days": 90
+    },
+    {
+      "stage": 2,
+      "capital_frac": 0.3,
+      "min_days": 90
+    },
+    {
+      "stage": 3,
+      "capital_frac": 0.6,
+      "min_days": 90
+    },
+    {
+      "stage": 4,
+      "capital_frac": 1.0,
+      "min_days": null
+    }
+  ],
+  "promotion": {
+    "note": "每個階段滿 min_days 後，以下全部成立才升級；任一不成立則留在原階段再 90 天，連續兩次不成立則降一級",
+    "live_net_sharpe_gt": 0.0,
+    "realized_cost_vs_model_max": 1.5,
+    "tracking_corr_vs_paper_min": 0.7,
+    "tracking_diff_annual_min": -0.1,
+    "fill_ratio_min": 0.95,
+    "unexplained_kill_events_max": 0
+  },
+  "stops": {
+    "note": "以實盤權益（扣除入出金）自高點的回撤計；IS 最大回撤 = -23.7%",
+    "is_max_drawdown": -0.2366,
+    "demote_drawdown": -0.2366,
+    "stop_drawdown": -0.355,
+    "daily_loss_limit": -0.05,
+    "rolling_ic_days": 120,
+    "rolling_ic_stop_below": 0.0,
+    "fill_ratio_pause_below": 0.8,
+    "fill_ratio_pause_consecutive": 3
+  },
+  "change_control": {
+    "strategy_change_requires_new_registration": true,
+    "bug_fix_allowed_with_amendment": true,
+    "rules_change_after_lockbox_opened_allowed": false
+  }
+}

@@ -327,7 +327,7 @@ def execute_targets(w: pd.Series, p: dict, last, c: Config, execute: bool, live:
                                     venue="spot", cash=0.0)}
         try:
             df = ex.rebalance(w, apis, hedge, sleep=lambda s: None, state_path="live_dryrun/state.json",
-                              log_path=None, lim=ex.RiskLimits(kill_file="live_dryrun/KILL"))
+                              log_path=None, lim=ex.limits_from_rules(c.lockbox_dir, kill_file="live_dryrun/KILL"))
         except ex.RiskError as e:
             raise SystemExit(f"風控拒絕：{e}")
         print("\n[DRY-RUN：模擬交易所，未送出任何訂單]")
@@ -336,7 +336,7 @@ def execute_targets(w: pd.Series, p: dict, last, c: Config, execute: bool, live:
         perp_syms = [s for s in w.index if s in apis["perp"].rules()]
         apis["perp"].prepare(perp_syms, leverage=2)
         try:
-            df = ex.rebalance(w, apis, hedge)
+            df = ex.rebalance(w, apis, hedge, lim=ex.limits_from_rules(c.lockbox_dir))
         except ex.RiskError as e:
             raise SystemExit(f"風控拒絕，未送出任何訂單：{e}")
         print(f"\n[已送出至{'正式網' if live else '測試網'}；紀錄寫入 live/executions.csv]")

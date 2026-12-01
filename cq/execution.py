@@ -40,8 +40,20 @@ class RiskLimits:
     max_turnover: float = 1.5           # 單次調倉 Σ|Δw| 上限
     max_order_frac: float = 0.20        # 單一幣種一次調整的名目 / 權益 上限
     daily_loss_limit: float = -0.05     # 權益較當日起始跌超過 5% → 全部平倉並停機
+    drawdown_demote: float = -0.2366    # 自高點回撤超過 IS 最大回撤 → 警示：依決策規則降一級（人工調資金）
+    drawdown_stop: float = -0.355       # 自高點回撤超過 IS 最大回撤 1.5 倍 → 全部平倉並停機
     min_trade_frac: float = 0.002       # 小於權益 0.2% 的調整略過
     kill_file: str = "live/KILL"
+
+
+def limits_from_rules(lockbox_dir: str = "lockbox", **kw) -> RiskLimits:
+    """停損門檻以 lockbox/decision_rules.json 為準（單一來源），其他欄位用預設或 kw 覆寫。"""
+    path = os.path.join(lockbox_dir, "decision_rules.json")
+    if not os.path.exists(path):
+        return RiskLimits(**kw)
+    s = json.load(open(path))["stops"]
+    return RiskLimits(**{"daily_loss_limit": s["daily_loss_limit"], "drawdown_demote": s["demote_drawdown"],
+                         "drawdown_stop": s["stop_drawdown"], **kw})
 
 
 class RiskError(Exception):
@@ -87,6 +99,17 @@ def check_daily_loss(equity: float, lim: RiskLimits, state_path: str = "live/sta
         json.dump(st, open(state_path, "w"))
     ret = equity / st["start_equity"] - 1
     return ret < lim.daily_loss_limit, ret
+
+
+def check_drawdown(equity: float, lim: RiskLimits, state_path: str = "live/state.json") -> tuple[str, float]:
+    """自高點回撤；回傳（'ok' / 'demote' / 'stop', 回撤）。入金或出金後請刪除 state 檔裡的 peak_equity 重新起算。"""
+    st = json.load(open(state_path)) if os.path.exists(state_path) else {}
+    peak = max(st.get("peak_equity", equity), equity)
+    st["peak_equity"] = peak
+    os.makedirs(os.path.dirname(state_path) or ".", exist_ok=True)
+    json.dump(st, open(state_path, "w"))
+    dd = equity / peak - 1
+    return ("stop" if dd <= lim.drawdown_stop else "demote" if dd <= lim.drawdown_demote else "ok"), dd
 
 
 def trip_kill(lim: RiskLimits, reason: str):
@@ -304,6 +327,9 @@ def flatten(apis: dict[str, ExchangeAPI], params: ExecParams = ExecParams(slices
         for s, q in api.positions().items():
             if s not in api.rules():
                 continue
+            if abs(q) < api.rules()[s].min_qty:          # 低於最小單位的零頭（例如現貨手續費扣幣）賣不掉，視為已平倉
+                log.info("%s 零頭 %g 低於最小單位，略過", s, q)
+                continue
             bid, ask = api.book(s)
             intents.append(Intent(symbol=s, venue=v, side="SELL" if q > 0 else "BUY", qty=abs(q),
                                   reduce_only=(v == "perp"), arrival_mid=(bid + ask) / 2, target_w=0.0, current_qty=q))
@@ -321,6 +347,13 @@ def rebalance(target_w: pd.Series, apis: dict[str, ExchangeAPI], hedge_symbol: s
     if hit:
         trip_kill(lim, f"當日權益變動 {ret:.2%} 低於 {lim.daily_loss_limit:.0%}")
         return flatten(apis, sleep=sleep)
+    level, dd = check_drawdown(equity, lim, state_path)
+    if level == "stop":
+        trip_kill(lim, f"自高點回撤 {dd:.1%} 超過 {lim.drawdown_stop:.1%}（決策規則：停機並檢討）")
+        return flatten(apis, sleep=sleep)
+    if level == "demote":
+        log.warning("自高點回撤 %.1f%% 超過 IS 最大回撤 %.1f%%：依決策規則應降一級（請人工調降投入資金）",
+                    dd * 100, lim.drawdown_demote * 100)
     venue_of = {}
     for v in ("spot", "perp"):                       # perp 優先：同一幣兩邊都有時用永續
         if v in apis:

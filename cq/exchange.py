@@ -9,6 +9,7 @@ from __future__ import annotations
 import hashlib
 import hmac
 import logging
+import math
 import os
 import time
 from dataclasses import dataclass, field
@@ -322,7 +323,10 @@ class SimExchange(ExchangeAPI):
         if o is None:
             return None
         if o.status in ("NEW", "PARTIALLY_FILLED") and o.type == "LIMIT":
-            self._fill(o, (o.qty - o.filled) * self.passive_fill, o.price)
+            step = self.sym_rules[o.symbol].step
+            q = (o.qty - o.filled) * self.passive_fill
+            q = math.floor(q / step + 1e-9) * step if step > 0 else q     # 真實交易所的成交量是 step 的整數倍
+            self._fill(o, min(q, o.qty - o.filled), o.price)
         return Order(**o.__dict__)
 
     def cancel(self, symbol, client_id):

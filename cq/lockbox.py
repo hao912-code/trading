@@ -229,8 +229,12 @@ def open_lockbox(cfg: Config, force: bool = False):
     boot = bootstrap_summary(block_bootstrap(lb["net_ret"]))
     dsr = deflated_sharpe(lb["net_ret"], var_sr_daily=(0.5 / np.sqrt(ANN)) ** 2, n_trials=reg["n_trials_total"])
     passed = all(checks.values())
+    from .decision import load_rules, lockbox_decision
+    rules, rules_hash = load_rules(c.lockbox_dir)
+    dec = lockbox_decision(st, checks, rules)
     openings.append({"opened_at_utc": datetime.now(timezone.utc).isoformat(timespec="seconds"),
                      "lockbox_days": len(lb), "passed": passed, "code_hash": code_now,
+                     "decision": dec["decision"], "rules_hash": rules_hash,
                      "stats": st, "forced": bool(force)})
     with open(log_path, "w") as fh:
         json.dump(openings, fh, ensure_ascii=False, indent=2, default=float)
@@ -243,6 +247,11 @@ def open_lockbox(cfg: Config, force: bool = False):
 
 ## 成功標準：{'**全部通過**' if passed else '**未通過**'}
 {lines}
+
+## 依事先寫定的決策規則（`decision_rules.json`，雜湊 `{rules_hash}`）
+**{dec["decision"]}**
+
+{chr(10).join("- " + x for x in dec["next_steps"])}
 
 ## 鎖箱期績效
 {pd.Series(st).to_frame('鎖箱期').to_markdown(floatfmt='.4f')}
