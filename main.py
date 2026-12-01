@@ -357,7 +357,7 @@ def emergency_flatten(live: bool):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("mode", choices=["backtest", "signal", "robust", "bias", "diagnose", "turnover", "hedge", "register", "lockbox", "paper", "health", "snapshot", "costs"])
+    ap.add_argument("mode", choices=["backtest", "signal", "robust", "bias", "diagnose", "turnover", "hedge", "register", "lockbox", "paper", "health", "snapshot", "costs", "watchdog"])
     ap.add_argument("--source", default=None, choices=["binance_archive", "binance", "synthetic"],
                     help="預設：回測類用 binance_archive，signal 用 binance（REST 即時）")
     ap.add_argument("--universe-mode", default=None, choices=["pit", "survivor"])
@@ -368,6 +368,7 @@ def main():
     ap.add_argument("--set", action="append", default=[], metavar="KEY=VALUE",
                     help="覆寫任一 Config 參數，可重複，例如 --set horizon=10 --set portfolio_method=optimizer")
     ap.add_argument("--registered", action="store_true", help="signal：改用 lockbox/registration.json 登記的候選設定（紙上交易用）")
+    ap.add_argument("--target", default="paper", choices=["paper", "costdata"], help="watchdog：要檢查哪個排程")
     ap.add_argument("--force", action="store_true", help="register：覆寫既有登記；lockbox：未滿最低天數也打開")
     ap.add_argument("--execute", action="store_true", help="真的送單（預設測試網）")
     ap.add_argument("--live", action="store_true", help="使用正式網（危險；另需環境變數 CQ_LIVE_CONFIRM=yes）")
@@ -392,6 +393,8 @@ def main():
     setup(cfg)
     if a.mode == "backtest":
         backtest(cfg)
+    elif a.mode == "watchdog":
+        raise SystemExit(monitor.watchdog(a.target))
     elif a.mode == "snapshot":
         logs = costdata.snapshot(cfg)
         raise SystemExit(0 if any(x["rows"] for x in logs) else 1)

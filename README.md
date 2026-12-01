@@ -91,7 +91,7 @@ BINANCE_API_KEY=... BINANCE_API_SECRET=... python main.py signal --execute   # �
 - **登記候選 `h20_lowfreq`**：H=20、訊號平滑 5 日、BTC 對沖；在事先宣告的 6 組（調倉 5/10/20 日 × rank/最佳化器）中只用 IS 淨 Sharpe 選出，α 與因子清單一併凍結
 - **成功標準（事先寫定）**：淨 Sharpe > 0、平均 IC > 0.05、換手 ≤ IS×1.5、最大回撤 ≤ IS×1.5
 - **防竄改**：`lockbox/registration.json` 存設定雜湊與程式碼雜湊並 commit；`lockbox` 模式一律用登記設定、忽略命令列覆寫，未滿 180 天拒絕打開，每次打開記錄在 `openings.json`
-- **紙上交易**：GitHub Actions（`.github/workflows/paper-trading.yml`）每天 06:17 UTC 執行 `python main.py paper`，並把 `paper/` 的新紀錄 commit 回 repo；也可在 Actions 頁面手動觸發
+- **紙上交易**：GitHub Actions（`.github/workflows/paper-trading.yml`）每天 06:17 UTC 執行（10:17 UTC 備援；並檢查成本快照排程 30 小時內有成功紀錄） `python main.py paper`，並把 `paper/` 的新紀錄 commit 回 repo；也可在 Actions 頁面手動觸發
   - `daily.csv` 鎖箱期每日模擬損益（NAV 以鎖箱起點 = 1）、`targets.csv` 每期目標權重、`orders.csv` 模擬下單、`runs.csv` 每次執行紀錄、`discrepancies.csv` 重算與既有紀錄不一致處
   - 只追加、不覆寫；重算結果若與既有紀錄不同（數據回補或程式修改），只記錄差異
   - 執行時刻意不印績效。**鎖箱打開前請不要依據這些檔案的績效調整策略**
@@ -118,7 +118,7 @@ BINANCE_API_KEY=... BINANCE_API_SECRET=... python main.py signal --execute   # �
 - 2026-12-01：數據清洗兩處前視偏差（尖刺過濾、缺口補值）改為只用當天以前資訊；整段淨 Sharpe 1.0384 → 1.0382
 
 ## 真實交易成本記錄（`costdata/`）
-- `.github/workflows/cost-snapshots.yml` 每天 4 次（23:53、05:53、11:53、17:53 UTC；23:53 最接近策略的收盤成交時點）抓 24h 成交額 ≥ 500 萬 USDT 的前 150 個交易對的 order book（現貨與永續各一份），每次 3 輪、間隔 20 秒
+- `.github/workflows/cost-snapshots.yml` 每天 4 次（另會檢查紙上交易排程 30 小時內有成功執行）（23:53、05:53、11:53、17:53 UTC；23:53 最接近策略的收盤成交時點）抓 24h 成交額 ≥ 500 萬 USDT 的前 150 個交易對的 order book（現貨與永續各一份），每次 3 輪、間隔 20 秒
 - 每筆記錄：中價、半價差、中價 ±10/25/50 bps 內深度、市價單 1 萬/5 萬/15 萬 USDT 的吃單滑價
 - 現貨優先用 Binance 行情專用端點 `data-api.binance.vision`；端點連線狀況記在 `costdata/log.csv`。全部失敗時排程標記失敗並通知
 - `python main.py costs` 依流動性三分組比較「實測滑價」與「回測模型（半價差 2 bps + 0.1·√(交易額/24h 成交額)）」，實測/模型 > 1 表示回測低估成本

@@ -43,3 +43,8 @@ jobs:
             sleep $((i * 10))
           done
           exit 1
+
+      # 互相監督：紙上交易排程若超過 30 小時沒有成功執行，這裡會失敗並通知
+      - name: Watchdog (paper trading)
+        if: always()
+        run: python main.py watchdog --target paper

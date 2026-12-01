@@ -103,3 +103,28 @@ def report(out_dir: str = "paper") -> int:
         print(f"✗ 健康檢查不是今天產生的（{ran}）")
         return 1
     return 0 if h["status"] == "PASS" else 1
+
+
+def watchdog(target: str, max_age_hours: float = 30.0) -> int:
+    """檢查另一個排程最近是否成功執行（排程整天沒觸發時，它自己的健康檢查不會跑，所以要靠對方監督）。"""
+    now = datetime.now(timezone.utc)
+    if target == "paper":
+        path, col = "paper/runs.csv", "run_at_utc"
+    elif target == "costdata":
+        path, col = "costdata/log.csv", "run_at_utc"
+    else:
+        raise ValueError(target)
+    if not os.path.exists(path):
+        print(f"✗ 找不到 {path}")
+        return 1
+    df = pd.read_csv(path)
+    if target == "costdata":
+        df = df[df["rows"] > 0]                      # 只算有抓到數據的
+    if df.empty:
+        print(f"✗ {path} 沒有成功紀錄")
+        return 1
+    last = pd.to_datetime(df[col]).max()
+    age = (now - last.to_pydatetime()).total_seconds() / 3600
+    ok = age <= max_age_hours
+    print(f"{'✓' if ok else '✗'} {target} 最近一次成功：{last.isoformat()}（{age:.1f} 小時前，上限 {max_age_hours:.0f} 小時）")
+    return 0 if ok else 1
