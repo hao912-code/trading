@@ -1,0 +1,14 @@
+[
+  {
+    "date": "2026-12-01",
+    "title": "數據清洗改為只用當天以前的資訊（移除兩處前視偏差）",
+    "code_hash": "867584408f6890e2",
+    "changes": [
+      "尖刺過濾原本以「隔天是否回落」判定壞數據（用到隔天報酬），改為同日一致性檢查：價格為正、收盤價在當日高低價之間",
+      "缺口補值原本用 limit_area='inside'（今天補不補取決於之後是否恢復交易），改為一律往前補最多 3 天；新增 traded 欄位，當天無實際成交者不入池"
+    ],
+    "found_by": "tests/test_no_lookahead.py：test_spike_filter_does_not_use_next_day、test_gap_fill_does_not_use_future_availability",
+    "decided_without_lockbox_data": true,
+    "impact_measured_on_pre_lockbox_data": "真實數據中尖刺過濾從未觸發；缺口補值影響 6 個幣共 18 天（2021、2023）。登記流程在鎖箱前期間：幣池完全相同，目標權重最大差 0.41%（最佳化器的持倉路徑差異），整段淨 Sharpe 1.0384 → 1.0382"
+  }
+]

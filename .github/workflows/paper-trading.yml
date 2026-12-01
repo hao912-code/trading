@@ -35,9 +35,11 @@ jobs:
           restore-keys: data-cache-
 
       - name: Record paper trading
+        id: record
         run: python main.py paper
 
       - name: Commit records
+        if: always() && steps.record.outcome != 'skipped'
         run: |
           git config user.name "paper-trading-bot"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
@@ -48,3 +50,8 @@ jobs:
             git commit -m "paper: records through $(tail -1 paper/runs.csv | cut -d, -f2)"
             git push
           fi
+
+      # 只檢查運作狀態（數據新鮮度、幣池、曝險、權重上限、紀錄一致性、程式碼版本），不看績效。
+      # 有任何一項失敗 → 這次執行標記為失敗，GitHub 會寄信通知 repo 擁有者
+      - name: Health check
+        run: python main.py health

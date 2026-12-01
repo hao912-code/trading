@@ -4,3 +4,4 @@ data_cache/
 output*/
 *.log
 .env
+data_cache

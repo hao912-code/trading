@@ -160,6 +160,16 @@ def register(cfg: Config, force: bool = False):
     return reg
 
 
+def approved_code_hashes(lockbox_dir: str, reg: dict) -> dict[str, str]:
+    """登記時的程式碼雜湊 + amendments.json 中記錄過的修正版本 → {hash: 說明}。"""
+    out = {reg["code_hash"]: "登記時版本"}
+    path = os.path.join(lockbox_dir, "amendments.json")
+    if os.path.exists(path):
+        for a in json.load(open(path)):
+            out[a["code_hash"]] = f"{a['date']} 修正：{a['title']}"
+    return out
+
+
 def load_registered(lockbox_dir: str) -> tuple[dict, Config]:
     """讀取登記檔並重建凍結的 Config；設定雜湊不符則拒絕。"""
     path = os.path.join(lockbox_dir, "registration.json")
@@ -184,8 +194,11 @@ def open_lockbox(cfg: Config, force: bool = False):
     if config_hash(c) != reg["config_hash"]:
         raise SystemExit("設定雜湊不符：registration.json 可能被修改過")
     code_now = code_hash()
-    if code_now != reg["code_hash"]:
-        log.warning("程式碼已在登記後修改（%s → %s）。若只是修 bug 可接受，但請在紀錄中說明。", reg["code_hash"], code_now)
+    approved = approved_code_hashes(cfg.lockbox_dir, reg)
+    if code_now not in approved:
+        log.warning("程式碼雜湊 %s 不在登記或修正紀錄中（lockbox/amendments.json）。結果不可信，請先記錄修正內容。", code_now)
+    elif code_now != reg["code_hash"]:
+        log.warning("程式碼與登記時不同，但屬於已記錄的修正：%s", approved[code_now])
 
     p, uni = load_data(c, allow_lockbox=True)
     start = pd.Timestamp(reg["lockbox_start"])

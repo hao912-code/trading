@@ -17,7 +17,8 @@ from datetime import datetime, timezone
 import pandas as pd
 
 from .data import load_data
-from .lockbox import load_registered, code_hash
+from .lockbox import load_registered, code_hash, approved_code_hashes
+from . import monitor
 from .pipeline import run_strategy
 
 log = logging.getLogger(__name__)
@@ -106,11 +107,24 @@ def run(lockbox_dir: str = "lockbox", out_dir: str = "paper"):
 
     # 4. 差異與執行紀錄
     diffs = [d.assign(file=f) for d, f in [(diff_daily, "daily.csv"), (diff_tg, "targets.csv")] if not d.empty]
+    dpath = os.path.join(out_dir, "discrepancies.csv")
     if diffs:
-        dd = pd.concat(diffs).assign(detected_at=datetime.now(timezone.utc).isoformat(timespec="seconds"))
-        dpath = os.path.join(out_dir, "discrepancies.csv")
-        dd.to_csv(dpath, mode="a", header=not os.path.exists(dpath), index=False)
-        log.warning("重算結果與已記錄值有 %d 筆不一致，已寫入 discrepancies.csv（不覆寫原紀錄）", len(dd))
+        dd = pd.concat(diffs)
+        key = [c for c in ("file", "date", "signal_date", "symbol") if c in dd.columns]
+        dd["key"] = dd[key].astype(str).agg("|".join, axis=1)
+        if os.path.exists(dpath):                     # 同一筆差異只記錄、只示警一次
+            seen = set(pd.read_csv(dpath)["key"].astype(str))
+            dd = dd[~dd["key"].isin(seen)]
+        diffs = [dd] if len(dd) else []
+        if len(dd):
+            dd = dd.assign(code_hash=code_now, detected_at=datetime.now(timezone.utc).isoformat(timespec="seconds"))
+            cols = ["detected_at", "code_hash", "key"] + [c for c in dd.columns if c not in ("detected_at", "code_hash", "key")]
+            if os.path.exists(dpath):                 # 欄位可能因檔案不同而不同 → 讀舊檔合併後重寫（只增不刪）
+                old = pd.read_csv(dpath)
+                pd.concat([old, dd[cols]], ignore_index=True).to_csv(dpath, index=False)
+            else:
+                dd[cols].to_csv(dpath, index=False)
+            log.warning("重算結果與已記錄值有 %d 筆新的不一致，已寫入 discrepancies.csv（不覆寫原紀錄）", len(dd))
     run_row = pd.DataFrame([{
         "run_at_utc": datetime.now(timezone.utc).isoformat(timespec="seconds"),
         "data_last_date": str(last.date()), "lockbox_days": int((bt.index >= start).sum()),
@@ -119,7 +133,7 @@ def run(lockbox_dir: str = "lockbox", out_dir: str = "paper"):
         "new_daily_rows": n_daily, "new_target_rows": n_tg, "new_order_rows": n_ord,
         "discrepancies": int(sum(len(d) for d in diffs)),
         "config_hash": reg["config_hash"], "code_hash": code_now,
-        "code_changed_since_registration": code_now != reg["code_hash"],
+        "code_changed_since_registration": code_now not in approved_code_hashes(lockbox_dir, reg),
     }])
     rpath = os.path.join(out_dir, "runs.csv")
     run_row.to_csv(rpath, mode="a", header=not os.path.exists(rpath), index=False)
@@ -130,4 +144,7 @@ def run(lockbox_dir: str = "lockbox", out_dir: str = "paper"):
           f"｜最新訊號日 {r['latest_signal_date']}，下次 {r['next_signal_date']}")
     print(f"新增：每日損益 {n_daily} 筆、目標權重 {n_tg} 筆、模擬下單 {n_ord} 筆；不一致 {r['discrepancies']} 筆")
     if r["code_changed_since_registration"]:
-        print("⚠ 程式碼雜湊與登記時不同（若只是修 bug 可接受，但鎖箱評估時需說明）")
+        print("⚠ 程式碼雜湊不在登記或已記錄的修正中（lockbox/amendments.json）")
+
+    # 5. 健康檢查（只看運作狀態，不看績效）
+    monitor.check(out_dir, reg, c, p, uni, tg, res["X"], r, code_now, approved_code_hashes(lockbox_dir, reg))

@@ -241,19 +241,24 @@ def clean_panel(panel: Panel, cfg: Config) -> Panel:
             est = p["funding"].loc[:lf].tail(30).mean()
             p["funding"].loc[tail] = np.where(p["has_perp"].loc[tail], est.values, np.nan)
             log.info("funding: %s 之後 %d 天沿用最後永續狀態，費率以 30 日均值估計", lf.date(), int(tail.sum()))
-    # 價格：只補「上市期間內」的小缺口（≤3 天），不延伸到下架之後，避免製造假價格
+    # 當天是否真的有成交（補值前記錄）；沒成交的日子不能進幣池，補出來的價格也就不會被拿去交易
+    p["traded"] = p["close"].notna()
+    # 異常值：只用當天資訊判定（價格須為正、收盤價須落在當日高低價之間）。
+    # 不可用「隔天是否回落」判斷尖刺 —— 那是未來資訊（tests/test_no_lookahead.py 會抓）。
+    # 也不能直接刪掉所有暴跌：LUNA 這類真實崩盤正是倖存者偏差要保留的資訊。
+    c, hi, lo = p["close"], p["high"], p["low"]
+    bad = (c <= 0) | (c > hi * 1.001) | (c < lo * 0.999)
+    if bad.values.sum():
+        log.warning("remove %d bad ticks (same-day inconsistency)", int(bad.values.sum()))
+        for k in ["open", "high", "low", "close"]:
+            p[k] = p[k].mask(bad)
+        p["traded"] &= ~bad
+    # 價格：缺口一律往前補最多 3 天（只用過去資訊）。不能用 limit_area="inside" ——
+    # 那樣「今天補不補」取決於之後是否恢復交易，是未來資訊。下架後的 3 天補值因為 traded=False 不會入池。
     for k in ["open", "high", "low", "close"]:
-        p[k] = p[k].ffill(limit=3, limit_area="inside")
+        p[k] = p[k].ffill(limit=3)
     for k in ["volume", "quote_volume"]:
         p[k] = p[k].fillna(0).where(p["close"].notna())
-    # 異常值：只剔除「隔天就反轉」的尖刺（單日 >+300% 隨即 <-75%，或 <-90% 隨即 >+900%）
-    # 不能直接刪掉所有暴跌：LUNA 這類真實崩盤正是倖存者偏差要保留的資訊
-    r = p["close"].pct_change(fill_method=None)
-    rn = r.shift(-1)
-    bad = ((r > 3) & (rn < -0.75)) | ((r < -0.9) & (rn > 9))
-    if bad.values.sum():
-        log.warning("remove %d bad ticks", int(bad.values.sum()))
-        p["close"] = p["close"].mask(bad).ffill(limit=1)
     # 沒有永續合約的幣只能用現貨持有（且不能放空）→ 不付資金費率
     # （REST 來源若是取資料失敗而非真的沒有永續，可改用 default_funding_bps_day 保守估計）
     p["funding"] = p["funding"].fillna(0.0).where(p["close"].notna())
@@ -272,6 +277,8 @@ def build_universe(p: Panel, cfg: Config) -> pd.DataFrame:
     adv20 = p["quote_volume"].rolling(20, min_periods=10).mean()
     adv30 = p["quote_volume"].rolling(30, min_periods=15).mean()
     base = (age >= cfg.min_history) & (adv20 >= cfg.min_dollar_vol) & close.notna()
+    if "traded" in p:
+        base &= p["traded"]                     # 當天沒有實際成交（補值日）不入池
     # 排除掛鉤資產：名單（穩定幣、法幣、黃金代幣）＋ 數據判定（60 日波動過低，攔截名單外的新穩定幣）
     q = cfg.quote
     names = [c.split("~")[0] for c in close.columns]

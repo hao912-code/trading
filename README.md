@@ -8,6 +8,8 @@ cq/
   factors.py     18 個因子；IS 內刪除高相關因子（|ρ|≥0.7 保留 |ICIR| 較高者）（動量/反轉/波動/偏態/beta/流動性/量價/資金費率）、MAD 去極值 + z-score、rank-gauss 標籤
   model.py       walk-forward（滾動窗 + purge 防洩漏）：Ridge / 等權重（IC 定方向）/ 等權重（先驗方向）、IS 內選 alpha、rank IC
   portfolio.py   交易訊號判斷：EMA 平滑、多空不對稱、緩衝帶、權重上限；成本感知最佳化器（portfolio_method=optimizer）
+  monitor.py     每日健康檢查（數據新鮮度、幣池、曝險、權重上限、紀錄一致性、程式碼版本；不含績效）
+  paper.py       紙上交易記錄（只追加、不覆寫）
   lockbox.py     候選登記（IS 選擇、凍結設定/α/因子、程式碼雜湊、成功標準）與鎖箱期評估（每次打開都記錄）
   turnover.py    降換手實驗：rank 參數組合 vs 最佳化器成本厭惡倍數，只用 IS 挑選
   backtest.py    權重漂移、手續費 + 價差 + √衝擊成本、資金費率、部分調倉、下架處理
@@ -27,6 +29,8 @@ python main.py hedge                               # BTC 永續 beta 對沖 vs �
 python main.py register                            # 登記 H=20 候選並設定鎖箱期 → lockbox/registration.json
 python main.py signal --registered                 # 紙上交易：登記候選的最新目標部位
 python main.py paper                               # 紙上交易記錄（只追加）→ paper/*.csv
+python main.py health                              # 最新健康檢查，有失敗則非零結束
+python -m pytest                                   # 防前視偏差測試（需 pip install -r requirements-dev.txt）
 python main.py lockbox                             # 鎖箱期滿 180 天後評估一次
 python main.py turnover                            # 降換手實驗 → turnover.md/png
 python main.py backtest --set horizon=10           # 用 --set 覆寫任一 Config 參數
@@ -92,3 +96,19 @@ BINANCE_API_KEY=... BINANCE_API_SECRET=... python main.py signal --execute   # �
 ## 幣池排除項目
 - 穩定幣、法幣（含 2025 起的 USDE、RLUSD、U 等）、黃金代幣（PAXG、XAUT），以及 60 日波動 < 0.5% 的掛鉤資產
 - 已知未處理：代幣化股票（例如 CRCLB）目前仍可能入池
+
+## 防前視偏差測試（`tests/test_no_lookahead.py`）
+- 把某日 T 之後的價格、成交額、資金費率打亂（上市/下架/缺口時間不變），檢查 T 以前的清洗後數據、幣池、全部因子、BTC beta、特徵、預測、目標權重、回測損益**完全不變**
+- 涵蓋 rank、登記候選形態（H=20＋最佳化器）、等權重模型、不對沖四種設定；另有反向檢查（標籤本來就該受未來影響）
+- 兩個針對清洗步驟的專門測試：尖刺過濾不可用隔天報酬、缺口補值不可取決於之後是否恢復交易
+- `.github/workflows/tests.yml`：程式碼有變動就自動執行
+
+## 每日健康檢查
+- 紙上交易每天執行後檢查 16 項運作狀態，結果追加到 `paper/health.csv`；任何一項失敗，Actions 執行標記失敗並寄信通知
+- 刻意**不檢查任何報酬或績效**，看了不會污染鎖箱期
+- 重算與既有紀錄的不一致只在第一次出現時示警（記入 `paper/discrepancies.csv`）
+
+## 登記後的修正（`lockbox/amendments.json`）
+- 鎖箱期開始後不重新登記；修正 bug 時記錄日期、內容、發現方式、對鎖箱前數據量測的影響、修正後的程式碼雜湊
+- 紙上交易與鎖箱評估把這些雜湊視為核准版本；原始登記保持不動
+- 2026-12-01：數據清洗兩處前視偏差（尖刺過濾、缺口補值）改為只用當天以前資訊；整段淨 Sharpe 1.0384 → 1.0382
