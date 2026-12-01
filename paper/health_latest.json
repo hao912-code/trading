@@ -1,7 +1,7 @@
 {
-  "run_at_utc": "2026-12-01T04:46:58+00:00",
+  "run_at_utc": "2026-12-01T04:48:14+00:00",
   "data_last_date": "2026-11-29",
-  "status": "FAIL",
+  "status": "PASS",
   "checks": [
     {
       "check": "數據新鮮度（最後一日距今天數）",
@@ -12,7 +12,7 @@
     {
       "check": "最後一日有成交的幣種數 / 前 30 日中位數",
       "status": "PASS",
-      "value": "505 / 505",
+      "value": "500 / 500",
       "expect": "≥ 90%"
     },
     {
@@ -89,8 +89,8 @@
     },
     {
       "check": "本次重算與既有紀錄不一致筆數",
-      "status": "FAIL",
-      "value": 19,
+      "status": "PASS",
+      "value": 0,
       "expect": "0"
     },
     {
