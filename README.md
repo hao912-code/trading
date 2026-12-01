@@ -18,7 +18,8 @@ cq/
   pipeline.py    共用流程：因子 → Ridge → 訊號 → 回測
   diagnostics.py 診斷：多空腿歸因（回歸 beta/alpha）、流動性三分組 IC 與 alpha、可放空性、限制拆解（成本/資金費率/空頭限制/多空對稱）
   robustness.py  參數敏感度掃描、逐年/市況 IC、係數符號一致性、因子相關、IC 衰減、block bootstrap、PSR/DSR、Newey-West alpha
-  exchange.py    Binance 永續下單（HMAC 簽名、stepSize、最小名目），預設 dry-run + 測試網
+  exchange.py    交易所連線：Binance 現貨／永續（HMAC 簽名、冪等查單）＋ 模擬交易所（測試與 dry-run）
+  execution.py   執行層：風控、停機、下單計畫（永續優先、無永續走現貨）、分批限價＋追價、有價格上限的 IOC、成交紀錄
 main.py          backtest / signal 兩種模式
 ```
 
@@ -122,3 +123,15 @@ BINANCE_API_KEY=... BINANCE_API_SECRET=... python main.py signal --execute   # �
 - 現貨優先用 Binance 行情專用端點 `data-api.binance.vision`；端點連線狀況記在 `costdata/log.csv`。全部失敗時排程標記失敗並通知
 - `python main.py costs` 依流動性三分組比較「實測滑價」與「回測模型（半價差 2 bps + 0.1·√(交易額/24h 成交額)）」，實測/模型 > 1 表示回測低估成本
 - 限制：只看前 100 檔掛單；看不到冰山單與隱藏流動性；模型的 ADV 在回測用 20 日均值，這裡用 24h 成交額近似
+
+## 下單模組（`cq/exchange.py`、`cq/execution.py`）
+- **流程**：停機檢查（`live/KILL`）→ 日內虧損檢查（權益較當日起始跌超過 5% → 全部平倉並停機）→ 權重風控 → 下單計畫 → 分批執行 → `live/executions.csv`
+- **權重風控**（違反就拒絕整次調倉，不會偷偷截斷）：多頭 ≤ 1.05、空頭 ≤ 0.55（不含對沖）、單一幣種 ≤ 15.5%、|對沖| ≤ 1.5、單次換手 ≤ 1.5（從空倉建倉時不檢查）、單一幣種單筆 ≤ 權益 20%（對沖部位用 ±1.5）
+- **市場分配**：有永續合約 → 永續；沒有 → 現貨（只能做多）
+- **執行**：分 3 批、間隔 60 秒；每批先在買一/賣一掛 post-only 被動單，10 秒未成交就撤單依最新報價追價（2 次）；最後一批用 IOC，價格上限為買賣價再加 30 bps。**從不使用市價單**；最後仍未成交的量記為缺口（PARTIAL / UNFILLED）
+- **冪等**：每張子單有唯一 clientOrderId（時間＋隨機碼）；送單時網路錯誤，先用 clientOrderId 查詢，確定沒送出才重送
+- **減倉**：永續縮減部位時加 reduceOnly；先賣後買，先釋放保證金
+- **安全**：預設測試網；正式網需 `--live` 且環境變數 `CQ_LIVE_CONFIRM=yes`；金鑰只從環境變數讀（`BINANCE_API_KEY/SECRET`，現貨可另設 `BINANCE_SPOT_API_KEY/SECRET`）
+- **用法**：`signal --registered` 用模擬交易所完整 dry-run；加 `--execute` 送到測試網；`signal --flatten` 緊急全部平倉並停機（確認原因後刪除 `live/KILL` 才能恢復）
+- **測試**：`tests/test_execution.py` 16 項，全部用模擬交易所（取整、風控、現貨不可放空、計畫、被動成交、IOC 價格上限、部分成交、網路錯誤後不重複下單、現貨/永續分流、日內虧損停機與平倉、緊急平倉、clientOrderId 唯一）
+- **尚未驗證**：真實測試網連線（本環境與 GitHub Actions 都連不到 Binance 下單端點），請在自己的電腦用測試網金鑰執行 `signal --registered --execute`

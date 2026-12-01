@@ -16,7 +16,8 @@
   python main.py robust                               # 參數敏感度 / 穩定性 / bootstrap + DSR
   python main.py signal   --source binance            # 產生最新目標部位（dry-run 下單單）
   python main.py signal --registered                  # 紙上交易：登記候選的最新目標部位（與鎖箱評估同一流程）
-  python main.py signal   --source binance --execute  # 送到測試網（需 API key）
+  python main.py signal --registered --execute        # 送到測試網（需 API key）；分批限價、風控、成交紀錄
+  python main.py signal --flatten                     # 緊急全部平倉並停機（刪除 live/KILL 才能恢復）
 """
 from __future__ import annotations
 
@@ -247,7 +248,6 @@ def survivorship_bias(cfg: Config):
 
 def registered_signal(lockbox_dir: str, execute: bool, live: bool):
     """紙上交易／實盤：用登記凍結的設定、α 與因子，跑與鎖箱評估完全相同的流程，取最新一期目標權重。"""
-    from cq.exchange import FuturesTrader
     reg = json.load(open(os.path.join(lockbox_dir, "registration.json")))
     c = Config(**{**reg["config"], "alphas": tuple(reg["config"]["alphas"])})
     if lockbox.config_hash(c) != reg["config_hash"]:
@@ -267,15 +267,11 @@ def registered_signal(lockbox_dir: str, execute: bool, live: bool):
         print("今天不是調倉日：維持既有部位，以下為目前應持有的目標權重")
     print(w.round(4).to_frame("weight").to_string())
     print(f"多頭 {w[w > 0].sum():.2f}  空頭 {-w[w < 0].sum():.2f}（含 {c.hedge_symbol} 對沖 {w.get(c.hedge_symbol, 0):+.3f}）")
-    trader = FuturesTrader(live=live, dry_run=not execute)
-    equity, qty = (trader.equity_and_positions() if execute else (c.capital, None))
-    orders = trader.rebalance(w, p["close"].loc[last], equity, qty)
-    print(orders.to_string() if not orders.empty else "no orders")
+    execute_targets(w, p, last, c, execute, live)
 
 
 def live_signal(cfg: Config, execute: bool, live: bool):
     """用全部已實現標籤重新訓練，對最新一日產生目標權重與下單單。"""
-    from cq.exchange import FuturesTrader
     p, uni = load_data(cfg, allow_lockbox=True)          # 實盤需要最新數據
     X, y, fwd, _ = build_dataset(p, uni, cfg)
     dates = X.index.get_level_values("date")
@@ -310,13 +306,53 @@ def live_signal(cfg: Config, execute: bool, live: bool):
     print(pd.DataFrame({"weight": w, "signal_z": sig.reindex(w.index)}).round(4).to_string())
     print(f"多頭 {w[w > 0].sum():.2f}  空頭 {-w[w < 0].sum():.2f}  淨 {w.sum():.2f}")
 
-    trader = FuturesTrader(live=live, dry_run=not execute)
-    if execute:
-        equity, qty = trader.equity_and_positions()
+    execute_targets(w, p, last, cfg, execute, live)
+
+
+def execute_targets(w: pd.Series, p: dict, last, c: Config, execute: bool, live: bool):
+    """目標權重 → 風控 → 計畫 → 分批限價執行。不加 --execute 時用模擬交易所完整跑一遍（dry-run）。"""
+    from cq import execution as ex
+    from cq.exchange import SimExchange, SymbolRules, BinancePerp, BinanceSpot
+    hedge = c.hedge_symbol if c.beta_hedge != "none" else None
+    w = w[w.abs() > 1e-9]
+    if not execute:
+        px = p["close"].loc[last]
+        perp_ok = p["shortable"].loc[last] if "shortable" in p else p["close"].loc[last].notna()
+        hs = c.half_spread_bps / 1e4
+        quotes = {s: (float(px[s]) * (1 - hs), float(px[s]) * (1 + hs)) for s in w.index}
+        rules = {s: SymbolRules(float(px[s]) * 1e-5, 1e-6, 1e-6, 5.0) for s in w.index}
+        on_perp = {s for s in w.index if bool(perp_ok.get(s, False)) or s == hedge}
+        apis = {"perp": SimExchange(quotes=quotes, sym_rules={s: rules[s] for s in on_perp}, cash=c.capital),
+                "spot": SimExchange(quotes=quotes, sym_rules={s: rules[s] for s in w.index if s not in on_perp},
+                                    venue="spot", cash=0.0)}
+        try:
+            df = ex.rebalance(w, apis, hedge, sleep=lambda s: None, state_path="live_dryrun/state.json",
+                              log_path=None, lim=ex.RiskLimits(kill_file="live_dryrun/KILL"))
+        except ex.RiskError as e:
+            raise SystemExit(f"風控拒絕：{e}")
+        print("\n[DRY-RUN：模擬交易所，未送出任何訂單]")
     else:
-        equity, qty = cfg.capital, None
-    orders = trader.rebalance(w, p["close"].loc[last], equity, qty)
-    print(orders.to_string() if not orders.empty else "no orders")
+        apis = {"perp": BinancePerp(live=live), "spot": BinanceSpot(live=live)}
+        perp_syms = [s for s in w.index if s in apis["perp"].rules()]
+        apis["perp"].prepare(perp_syms, leverage=2)
+        try:
+            df = ex.rebalance(w, apis, hedge)
+        except ex.RiskError as e:
+            raise SystemExit(f"風控拒絕，未送出任何訂單：{e}")
+        print(f"\n[已送出至{'正式網' if live else '測試網'}；紀錄寫入 live/executions.csv]")
+    if df.empty:
+        print("不需要交易")
+        return
+    cols = ["symbol", "venue", "side", "target_w", "requested", "filled", "fill_ratio", "slippage_bps", "orders_sent", "status"]
+    print(df[cols].round(4).to_string(index=False))
+
+
+def emergency_flatten(live: bool):
+    from cq import execution as ex
+    from cq.exchange import BinancePerp, BinanceSpot
+    apis = {"perp": BinancePerp(live=live), "spot": BinanceSpot(live=live)}
+    ex.trip_kill(ex.RiskLimits(), "手動緊急平倉（--flatten）")
+    print(ex.flatten(apis).to_string(index=False))
 
 
 def main():
@@ -334,7 +370,8 @@ def main():
     ap.add_argument("--registered", action="store_true", help="signal：改用 lockbox/registration.json 登記的候選設定（紙上交易用）")
     ap.add_argument("--force", action="store_true", help="register：覆寫既有登記；lockbox：未滿最低天數也打開")
     ap.add_argument("--execute", action="store_true", help="真的送單（預設測試網）")
-    ap.add_argument("--live", action="store_true", help="使用正式網（危險）")
+    ap.add_argument("--live", action="store_true", help="使用正式網（危險；另需環境變數 CQ_LIVE_CONFIRM=yes）")
+    ap.add_argument("--flatten", action="store_true", help="signal：緊急全部平倉並建立 live/KILL 停機檔")
     a = ap.parse_args()
     cfg = Config(source=a.source or ("binance" if a.mode == "signal" else "binance_archive"))
     if a.universe_mode: cfg.universe_mode = a.universe_mode
@@ -378,6 +415,8 @@ def main():
         survivorship_bias(cfg)
     elif a.mode == "robust":
         robustness.run(cfg)
+    elif a.flatten:
+        emergency_flatten(a.live)
     elif a.registered:
         registered_signal(cfg.lockbox_dir, a.execute, a.live)
     else:

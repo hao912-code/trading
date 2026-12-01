@@ -5,3 +5,5 @@ output*/
 *.log
 .env
 data_cache
+live_dryrun/
+live/
