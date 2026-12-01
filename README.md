@@ -10,6 +10,7 @@ cq/
   portfolio.py   交易訊號判斷：EMA 平滑、多空不對稱、緩衝帶、權重上限；成本感知最佳化器（portfolio_method=optimizer）
   monitor.py     每日健康檢查（數據新鮮度、幣池、曝險、權重上限、紀錄一致性、程式碼版本；不含績效）
   paper.py       紙上交易記錄（只追加、不覆寫）
+  costdata.py    真實交易成本：抓 order book 記錄半價差/深度/滑價，與回測成本模型比較
   lockbox.py     候選登記（IS 選擇、凍結設定/α/因子、程式碼雜湊、成功標準）與鎖箱期評估（每次打開都記錄）
   turnover.py    降換手實驗：rank 參數組合 vs 最佳化器成本厭惡倍數，只用 IS 挑選
   backtest.py    權重漂移、手續費 + 價差 + √衝擊成本、資金費率、部分調倉、下架處理
@@ -31,6 +32,8 @@ python main.py signal --registered                 # 紙上交易：登記候選
 python main.py paper                               # 紙上交易記錄（只追加）→ paper/*.csv
 python main.py health                              # 最新健康檢查，有失敗則非零結束
 python -m pytest                                   # 防前視偏差測試（需 pip install -r requirements-dev.txt）
+python main.py snapshot                            # 抓 order book → costdata/（排程每天 4 次）
+python main.py costs                               # 實測成本 vs 回測成本模型 → output/costs.md
 python main.py lockbox                             # 鎖箱期滿 180 天後評估一次
 python main.py turnover                            # 降換手實驗 → turnover.md/png
 python main.py backtest --set horizon=10           # 用 --set 覆寫任一 Config 參數
@@ -112,3 +115,10 @@ BINANCE_API_KEY=... BINANCE_API_SECRET=... python main.py signal --execute   # �
 - 鎖箱期開始後不重新登記；修正 bug 時記錄日期、內容、發現方式、對鎖箱前數據量測的影響、修正後的程式碼雜湊
 - 紙上交易與鎖箱評估把這些雜湊視為核准版本；原始登記保持不動
 - 2026-12-01：數據清洗兩處前視偏差（尖刺過濾、缺口補值）改為只用當天以前資訊；整段淨 Sharpe 1.0384 → 1.0382
+
+## 真實交易成本記錄（`costdata/`）
+- `.github/workflows/cost-snapshots.yml` 每天 4 次（23:53、05:53、11:53、17:53 UTC；23:53 最接近策略的收盤成交時點）抓 24h 成交額 ≥ 500 萬 USDT 的前 150 個交易對的 order book（現貨與永續各一份），每次 3 輪、間隔 20 秒
+- 每筆記錄：中價、半價差、中價 ±10/25/50 bps 內深度、市價單 1 萬/5 萬/15 萬 USDT 的吃單滑價
+- 現貨優先用 Binance 行情專用端點 `data-api.binance.vision`；端點連線狀況記在 `costdata/log.csv`。全部失敗時排程標記失敗並通知
+- `python main.py costs` 依流動性三分組比較「實測滑價」與「回測模型（半價差 2 bps + 0.1·√(交易額/24h 成交額)）」，實測/模型 > 1 表示回測低估成本
+- 限制：只看前 100 檔掛單；看不到冰山單與隱藏流動性；模型的 ADV 在回測用 20 日均值，這裡用 24h 成交額近似

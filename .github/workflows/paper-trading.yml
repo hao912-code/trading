@@ -48,7 +48,11 @@ jobs:
             echo "no new records"
           else
             git commit -m "paper: records through $(tail -1 paper/runs.csv | cut -d, -f2)"
-            git push
+            for i in 1 2 3 4 5; do
+              git pull --rebase -q origin main && git push -q origin HEAD:main && break
+              [ $i = 5 ] && exit 1
+              sleep $((i * 10))
+            done
           fi
 
       # 只檢查運作狀態（數據新鮮度、幣池、曝險、權重上限、紀錄一致性、程式碼版本），不看績效。

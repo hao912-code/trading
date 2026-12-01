@@ -1,0 +1,45 @@
+name: cost-snapshots
+
+# 每天 4 次抓 order book（現貨＋永續），記錄真實價差、深度、滑價，用來校準回測成本模型。
+# 23:53 UTC 這次最接近策略的成交時點（每日收盤 00:00 UTC）。與策略無關，不影響鎖箱期。
+on:
+  schedule:
+    - cron: "53 23,5,11,17 * * *"
+  workflow_dispatch: {}
+
+permissions:
+  contents: write
+
+concurrency:
+  group: cost-snapshots
+  cancel-in-progress: false
+
+jobs:
+  snapshot:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: pip
+      - run: pip install -r requirements.txt
+
+      - name: Snapshot order books
+        id: snap
+        run: python main.py snapshot
+
+      - name: Commit snapshots
+        if: always() && steps.snap.outcome != 'skipped'
+        run: |
+          git config user.name "cost-snapshot-bot"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add costdata
+          git diff --cached --quiet && { echo "nothing to commit"; exit 0; }
+          git commit -m "costdata: snapshot $(date -u +%Y-%m-%dT%H:%MZ)"
+          for i in 1 2 3 4 5; do
+            git pull --rebase -q origin main && git push -q origin HEAD:main && exit 0
+            sleep $((i * 10))
+          done
+          exit 1
