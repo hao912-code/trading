@@ -11,6 +11,7 @@
 """
 from __future__ import annotations
 
+import itertools
 import json
 import logging
 import math
@@ -24,6 +25,7 @@ import pandas as pd
 from .exchange import ExchangeAPI, ExchangeError, Order, SymbolRules
 
 log = logging.getLogger(__name__)
+_RUN_SEQ = itertools.count()
 
 
 # =====================================================================
@@ -190,13 +192,15 @@ class Executor:
     def __init__(self, apis: dict[str, ExchangeAPI], params: ExecParams = ExecParams(), sleep=time.sleep,
                  run_id: str | None = None):
         self.apis, self.p, self.sleep = apis, params, sleep
-        # 時間 + 隨機碼：同一秒內先調倉再緊急平倉，clientOrderId 也不會重複（重複會被交易所拒單）
-        self.run_id = run_id or datetime.now(timezone.utc).strftime("%y%m%d%H%M%S") + os.urandom(2).hex()
+        # 時間 + 程序內流水號 + 6 bytes 隨機碼：同一秒內先調倉再緊急平倉，clientOrderId 也不會重複
+        # （重複會被交易所拒單）。同一程序內由流水號保證唯一；跨程序由隨機碼（2^48）避免碰撞
+        self.run_id = run_id or (datetime.now(timezone.utc).strftime("%y%m%d%H%M%S")
+                                 + f"{next(_RUN_SEQ) % 1000:03d}" + os.urandom(6).hex())
         self.seq = 0
 
     def _cid(self) -> str:
         self.seq += 1
-        return f"cq{self.run_id}x{self.seq:05d}"          # ≤ 36 字元、每張子單唯一
+        return f"cq{self.run_id}x{self.seq:04d}"          # 2+27+1+4 = 34 ≤ 36 字元、每張子單唯一
 
     def _place(self, api: ExchangeAPI, o: Order, it: Intent) -> Order | None:
         """冪等送單：網路錯誤後先查詢同一 clientOrderId，避免重複下單。"""

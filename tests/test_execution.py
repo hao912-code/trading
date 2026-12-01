@@ -145,8 +145,8 @@ def test_daily_loss_trips_kill_and_flattens(tmp_cwd):
 
 
 def test_client_ids_unique_across_executors():
-    ids = {Executor({}, sleep=NOSLEEP)._cid() for _ in range(200)}
-    assert len(ids) == 200 and all(len(i) <= 36 for i in ids)
+    ids = {Executor({}, sleep=NOSLEEP)._cid() for _ in range(5000)}
+    assert len(ids) == 5000 and all(len(i) <= 36 for i in ids)
 
 
 def test_flatten_all():
