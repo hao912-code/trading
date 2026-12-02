@@ -1,0 +1,58 @@
+name: market-data
+
+# 每天累積分 K：期交所逐筆只保留 30 個交易日，不每天抓就永久消失。
+# 10:23 UTC（台北 18:23，日盤收盤後）＋ 23:23 UTC 備援；重跑安全（已存在的交易日會略過）。
+on:
+  schedule:
+    - cron: "23 10 * * *"
+    - cron: "23 23 * * *"
+  workflow_dispatch: {}
+
+permissions:
+  contents: write
+
+concurrency:
+  group: market-data
+  cancel-in-progress: false
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: pip
+      - run: pip install -r requirements.txt
+
+      - name: Update intraday data
+        id: upd
+        run: python -m futures update-data
+
+      - name: Commit
+        if: always() && steps.upd.outcome != 'skipped'
+        run: |
+          git config user.name "market-data-bot"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add marketdata
+          git diff --cached --quiet && { echo "nothing new"; exit 0; }
+          git commit -m "marketdata: intraday bars $(date -u +%Y-%m-%d)"
+          for i in 1 2 3 4 5; do
+            git pull --rebase -q origin main && git push -q origin HEAD:main && exit 0
+            sleep $((i * 10))
+          done
+          exit 1
+
+      # 期交所 30 天的窗口：超過 7 天沒有新增交易日就失敗並通知（避免數據缺口變成永久）
+      - name: Freshness check
+        run: |
+          python - <<'PY'
+          import glob, os, datetime as dt
+          files = sorted(glob.glob("marketdata/taifex_1m/TX/*/*.csv.gz"))
+          last = dt.date.fromisoformat(os.path.basename(files[-1])[:10]) if files else None
+          age = (dt.date.today() - last).days if last else 999
+          print("最後一個交易日", last, "距今", age, "天")
+          raise SystemExit(0 if age <= 7 else 1)
+          PY

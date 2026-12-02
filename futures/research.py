@@ -19,7 +19,9 @@ import pandas as pd
 from . import engine, factors, validate
 from .data import session_bars, daily_bars, yahoo_bars
 from .specs import SPECS
-from .strategies import STRATEGIES, PARAM_GRIDS
+from .strategies import STRATEGIES, PARAM_GRIDS, INTRADAY, INTRADAY_GRIDS, INTRADAY_GRIDS_60M
+from . import intraday as intra
+import hashlib
 
 log = logging.getLogger(__name__)
 SPLIT = "2022-01-01"
@@ -29,7 +31,11 @@ UNIVERSES = {
     # 名稱: (價格資料, 下單商品規格, 資金, 適用的策略種類)
     "TX→TMF": ("TX", "TMF", 2_000_000, ("daily", "session")),
     "NQ→MNQ": ("NQ", "MNQ", 100_000, ("daily",)),
+    "TX1m→TMF": ("TX1m", "TMF", 2_000_000, ("intraday",)),
+    "NQ60m→MNQ": ("NQ60m", "MNQ", 100_000, ("intraday",)),
 }
+MIN_YEARS_FOR_ACCEPTANCE = 3.0      # 數據不足 3 年 → 只做探索，不做七大驗證與正式驗收
+LEDGER = os.path.join("futures", "trials_ledger.json")
 DESCRIPTIONS = {
     "ma_cross": "均線交叉：快線在慢線之上做多（ls 版之下做空）",
     "donchian": "通道突破：突破 N 日高點做多、跌破 M 日低點出場（ls 版對稱做空）",
@@ -39,11 +45,20 @@ DESCRIPTIONS = {
     "session_only": "時段效應：只在夜盤（或日盤）持有多單，可加趨勢濾網",
     "gap_fade": "夜盤過度反應回補：夜盤漲跌超過 k 倍標準差時，日盤反向操作",
     "nq_lead": "美股領先：日盤方向跟隨美國前一交易日 NQ 漲跌",
+    "orb": "開盤區間突破：時段前 n 根的高低點被突破就順勢進場，收盤前平倉",
+    "open_drive": "開盤動能延續：時段前 n 根的漲跌方向決定剩餘時間的方向，收盤前平倉",
 }
 
 
 def load_universe(name: str) -> dict:
     src = UNIVERSES[name][0]
+    if src == "TX1m":
+        b = intra.load_taifex_1m("TX").reset_index(drop=True)
+        return {"intraday": b, "nq": None}
+    if src == "NQ60m":
+        b = intra.load_nq_intraday("60m").reset_index(drop=True)
+        b["session"] = "all"
+        return {"intraday": b, "nq": None}
     if src == "TX":
         sb = session_bars("TX", "2008-01-01")
         db = daily_bars("TX").copy()
@@ -59,6 +74,8 @@ def load_universe(name: str) -> dict:
 
 
 def _bars_for(family: str, kind: str, data: dict) -> pd.DataFrame:
+    if kind == "intraday":
+        return data["intraday"]
     if kind == "daily":
         return data["daily"]
     sb = data["session"]
@@ -68,25 +85,63 @@ def _bars_for(family: str, kind: str, data: dict) -> pd.DataFrame:
 
 
 def _signal(family: str, bars: pd.DataFrame, params: dict, data: dict) -> pd.Series:
+    if family in INTRADAY:
+        return INTRADAY[family](bars, **params)
     fn = STRATEGIES[family][1]
     return fn(bars, data["nq"], **params) if family == "nq_lead" else fn(bars, **params)
+
+
+def _families(uni: str):
+    price_src, _, _, kinds = UNIVERSES[uni]
+    out = []
+    for fam, (kind, _) in STRATEGIES.items():
+        if kind in kinds and not (fam == "nq_lead" and price_src != "TX"):
+            out.append((fam, kind, PARAM_GRIDS[fam]))
+    if "intraday" in kinds:
+        grids = INTRADAY_GRIDS_60M if price_src == "NQ60m" else INTRADAY_GRIDS
+        out += [(fam, "intraday", grids[fam]) for fam in INTRADAY]
+    return out
+
+
+def split_for(uni: str, data: dict) -> tuple[str, float]:
+    """回傳（樣本內/外切點, 數據年數）。數據夠長用固定切點；探索模式用前 70% 時間。"""
+    b = data["intraday"] if "intraday" in data else data["daily"]
+    d = pd.to_datetime(b["date"])
+    yrs = (d.max() - d.min()).days / 365.25
+    if yrs >= MIN_YEARS_FOR_ACCEPTANCE and d.min() < pd.Timestamp(SPLIT) < d.max():
+        return SPLIT, yrs
+    days = np.sort(d.unique())
+    return str(pd.Timestamp(days[int(len(days) * 0.7)]).date()), yrs
+
+
+def update_ledger(allg: pd.DataFrame) -> int:
+    """累計試驗紀錄：每個（商品, 家族, 網格內容）只記一次；N = 歷來所有網格大小的總和（只增不減）。"""
+    led = json.load(open(LEDGER)) if os.path.exists(LEDGER) else {}
+    today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+    for (uni, fam), g in allg.groupby(["universe", "family"], sort=False):
+        sig = hashlib.sha256(json.dumps(sorted(g["key"]), ensure_ascii=False).encode()).hexdigest()[:12]
+        k = f"{uni}|{fam}|{sig}"
+        if k not in led:
+            led[k] = {"universe": uni, "family": fam, "grid_size": len(g), "first_run": today}
+    with open(LEDGER, "w") as fh:
+        json.dump(led, fh, ensure_ascii=False, indent=1, sort_keys=True)
+    return sum(v["grid_size"] for v in led.values())
 
 
 def run_grid(uni: str, data: dict, db: sqlite3.Connection, run_tag: str) -> pd.DataFrame:
     price_src, spec_name, cap, kinds = UNIVERSES[uni]
     spec = SPECS[spec_name]
+    split, _ = split_for(uni, data)
     rows = []
-    for fam, (kind, _) in STRATEGIES.items():
-        if kind not in kinds or (fam == "nq_lead" and price_src != "TX"):
-            continue
+    for fam, kind, grid in _families(uni):
         bars = _bars_for(fam, kind, data)
-        for prm in PARAM_GRIDS[fam]:
+        for prm in grid:
             units = _signal(fam, bars, prm, data)
             pos = engine.size_contracts(units, bars, spec, cap)
             res = engine.run(bars, pos, spec, cap)
-            m_is, m_oos = engine.metrics(res, end=pd.Timestamp(SPLIT) - pd.Timedelta(days=1)), engine.metrics(res, start=SPLIT)
+            m_is, m_oos = engine.metrics(res, end=pd.Timestamp(split) - pd.Timedelta(days=1)), engine.metrics(res, start=split)
             r = res["daily"]["ret"]
-            r_is = r[r.index < SPLIT]
+            r_is = r[r.index < split]
             rows.append({"universe": uni, "family": fam, "kind": kind, "params": prm, "key": str(sorted(prm.items())),
                          "is_sharpe": m_is.get("Sharpe", np.nan), "is_trades": m_is.get("交易數", 0),
                          "daily_sr_is": r_is.mean() / r_is.std() if r_is.std() > 0 else np.nan,
@@ -94,7 +149,7 @@ def run_grid(uni: str, data: dict, db: sqlite3.Connection, run_tag: str) -> pd.D
             db.execute("INSERT INTO runs VALUES (?,?,?,?,?,?,?,?)",
                        (run_tag, datetime.now(timezone.utc).isoformat(timespec="seconds"), uni, fam,
                         json.dumps(prm), json.dumps(m_is, default=float), json.dumps(m_oos, default=float), spec_name))
-        log.info("  %s %-16s %d 組", uni, fam, len(PARAM_GRIDS[fam]))
+        log.info("  %s %-16s %d 組", uni, fam, len(grid))
     db.commit()
     return pd.DataFrame(rows)
 
@@ -123,29 +178,41 @@ def run(n_perm: int = 500):
     db = sqlite3.connect(os.path.join(OUT, "runs.sqlite"))
     db.execute("CREATE TABLE IF NOT EXISTS runs (run_tag, ts, universe, family, params, metrics_is, metrics_oos, instrument)")
     run_tag = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S")
-    datas = {u: load_universe(u) for u in UNIVERSES}
-    grids = {u: run_grid(u, datas[u], db, run_tag) for u in UNIVERSES}
+    datas = {}
+    for u in UNIVERSES:
+        try:
+            datas[u] = load_universe(u)
+        except FileNotFoundError as e:
+            log.warning("略過 %s：沒有資料（%s）", u, e)
+    grids = {u: run_grid(u, datas[u], db, run_tag) for u in datas}
     allg = pd.concat(grids.values(), ignore_index=True)
-    n_trials = len(allg)
+    n_trials = update_ledger(allg)                       # 累計（含過去各週 AI 加入的網格）
     var_sr = float(allg["daily_sr_is"].var())
-    log.info("總試驗次數 N = %d", n_trials)
+    log.info("本次 %d 組；累計試驗次數 N = %d", len(allg), n_trials)
+    status = {u: dict(zip(("split", "years"), split_for(u, datas[u]))) for u in datas}
 
     candidates, leaderboard = [], []
     for (uni, fam), g in allg.groupby(["universe", "family"], sort=False):
-        ok = g[g["is_trades"] >= 30]
+        explore = status[uni]["years"] < MIN_YEARS_FOR_ACCEPTANCE
+        ok = g[g["is_trades"] >= (10 if explore else 30)]
         best = ok.loc[ok["is_sharpe"].idxmax()] if len(ok) and ok["is_sharpe"].notna().any() else None
         leaderboard.append({"universe": uni, "family": fam, "grid": len(g), "best_params": best["params"] if best is not None else None,
                             "best_is_sharpe": float(best["is_sharpe"]) if best is not None else None,
                             "median_is_sharpe": float(g["is_sharpe"].median()), "share_positive": float((g["is_sharpe"] > 0).mean())})
-        if best is not None and best["is_sharpe"] >= 0.3:
-            candidates.append((uni, fam, best, g))
+        if best is not None and (explore or best["is_sharpe"] >= 0.3):
+            candidates.append((uni, fam, best, g, explore))
 
     price_src_map = {u: v[0] for u, v in UNIVERSES.items()}
     reports = []
-    for uni, fam, best, g in candidates:
+    for uni, fam, best, g, explore in candidates:
         spec = SPECS[UNIVERSES[uni][1]]
         cap = UNIVERSES[uni][2]
-        ctx = {"bars": best["bars"], "pos": best["pos"], "spec": spec, "capital": cap, "split": SPLIT,
+        if explore:
+            reports.append(_candidate_report(uni, fam, best, best["res"], [], _explore_extra(best["res"]), spec, cap,
+                                             datas[uni], price_src_map[uni], explore=status[uni]))
+            log.info("  探索 %s %-16s %s（數據 %.2f 年，不做驗收）", uni, fam, best["params"], status[uni]["years"])
+            continue
+        ctx = {"bars": best["bars"], "pos": best["pos"], "spec": spec, "capital": cap, "split": status[uni]["split"],
                "params": best["params"], "grid": PARAM_GRIDS[fam],
                "grid_is_sr": dict(zip(g["key"], g["is_sharpe"])),
                "grid_returns": dict(zip(g["key"], g["ret"])), "grid_trades": dict(zip(g["key"], g["is_trades"])),
@@ -159,7 +226,11 @@ def run(n_perm: int = 500):
     fac = factors.evaluate(factors.compute(datas["TX→TMF"]["daily"], datas["TX→TMF"]["nq"]), datas["TX→TMF"]["daily"], SPLIT)
     out = {
         "generated_at": datetime.now(timezone.utc).isoformat(timespec="seconds"), "run_tag": run_tag, "split": SPLIT,
-        "n_trials": n_trials,
+        "n_trials": n_trials, "n_this_run": len(allg), "status": status,
+        "min_years_for_acceptance": MIN_YEARS_FOR_ACCEPTANCE,
+        "intraday": {u: {"from": str(pd.to_datetime(datas[u]["intraday"]["date"]).min().date()),
+                         "to": str(pd.to_datetime(datas[u]["intraday"]["date"]).max().date()), "bars": len(datas[u]["intraday"])}
+                     for u in datas if "intraday" in datas[u]},
         "data": {"TX": {"from": str(datas["TX→TMF"]["daily"].index.min().date()), "to": str(datas["TX→TMF"]["daily"].index.max().date()),
                         "bars": len(datas["TX→TMF"]["daily"]), "sessions": len(datas["TX→TMF"]["session"])},
                  "NQ": {"from": str(datas["NQ→MNQ"]["daily"].index.min().date()), "to": str(datas["NQ→MNQ"]["daily"].index.max().date()),
@@ -177,11 +248,20 @@ def run(n_perm: int = 500):
     return out
 
 
-def _candidate_report(uni, fam, best, res, checks, extra, spec, cap, data, price_src) -> dict:
+def _explore_extra(res) -> dict:
+    r = res["daily"]["ret"]
+    return {"walk_forward": pd.Series(dtype=float), "null_sharpes": np.array([]), "bootstrap": {},
+            "yearly": r.groupby(r.index.to_period("M").astype(str)).sum()}
+
+
+def _candidate_report(uni, fam, best, res, checks, extra, spec, cap, data, price_src, explore=None) -> dict:
     d = res["daily"]
     cum = d["pnl"].cumsum() / cap
     dd = cum - cum.cummax()
-    px = data["daily"]["raw_close"]
+    if "daily" in data:
+        px = data["daily"]["raw_close"]
+    else:
+        px = data["intraday"].groupby("date")["raw_close"].last()
     bench = (px.pct_change().fillna(0)).reindex(d.index).fillna(0).cumsum()      # 1 倍名目的買進持有（不複利）
     tr = res["trades"].copy()
     bars = best["bars"]
@@ -196,7 +276,8 @@ def _candidate_report(uni, fam, best, res, checks, extra, spec, cap, data, price
         "id": f"{uni}|{fam}", "universe": uni, "family": fam, "params": best["params"], "kind": best["kind"],
         "instrument": spec.symbol, "capital": cap, "currency": spec.currency, "description": DESCRIPTIONS[fam],
         "metrics": {"IS": best["m_is"], "OOS": best["m_oos"], "全期": m_full},
-        "checks": checks, "passed": sum(c["passed"] for c in checks), "accepted": all(c["passed"] for c in checks),
+        "checks": checks, "passed": sum(c["passed"] for c in checks),
+        "accepted": bool(checks) and all(c["passed"] for c in checks), "explore": explore,
         "equity": {"t": [x.strftime("%Y-%m-%d") for x in d.index], "cum": [round(float(x), 5) for x in cum.values],
                    "dd": [round(float(x), 5) for x in dd.values], "bench": [round(float(x), 5) for x in bench.values]},
         "price": _series(px.reindex(d.index).ffill(), 2),

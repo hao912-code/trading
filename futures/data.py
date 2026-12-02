@@ -187,11 +187,11 @@ def verify_session_alignment(sb: pd.DataFrame) -> dict:
 # =====================================================================
 # Yahoo（NQ）
 # =====================================================================
-def yahoo_bars(sym: str = "NQ=F", interval: str = "1d", rng: str | None = None) -> pd.DataFrame:
+def yahoo_bars(sym: str = "NQ=F", interval: str = "1d", rng: str | None = None, use_cache: bool = True) -> pd.DataFrame:
     """Yahoo 連續合約（未後復權，季度換月處有小跳空）。日線取全部歷史，60 分 K 最多約 2 年。"""
     os.makedirs(CACHE, exist_ok=True)
     path = os.path.join(CACHE, f"yahoo_{sym.replace('=', '_')}_{interval}.pkl")
-    if os.path.exists(path) and time.time() - os.path.getmtime(path) < 6 * 3600:
+    if use_cache and os.path.exists(path) and time.time() - os.path.getmtime(path) < 6 * 3600:
         return pd.read_pickle(path)
     params = {"interval": interval, "includePrePost": "false"}
     if rng:

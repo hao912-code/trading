@@ -168,3 +168,16 @@ python -m pytest tests/test_futures_engine.py
 - 資料來源需要網路可連 `www.taifex.com.tw` 與 `query1.finance.yahoo.com`
 - 期交所「盤後」列的交易日期 D 是 D 日日盤**之前**的夜盤（前一日 15:00 → D 日 05:00），已用接縫價差驗證
 - 研究期間：樣本內至 2021-12-31，樣本外 2022-01-01 起；夜盤策略從 2017-05-15（夜盤開始）起算
+
+## AI 自動化研究工作流
+
+| 層 | 執行者 | 頻率 | 內容 |
+|---|---|---|---|
+| 數據 | GitHub Actions `market-data.yml` | 每天（18:23、07:23 台北） | 期交所逐筆 → 1 分 K（大台/小台/微台）、NQ 60/5 分 K，存進 `marketdata/`；超過 7 天沒新數據就失敗通知 |
+| AI 研究 | Claude 排程任務 | 每週一 | 依 `futures/AI_RESEARCH.md`：先寫假設（最多 2 個、每個 ≤ 12 組參數）再實作 → 測試 → 研究 → 更新網頁 → 開 PR |
+| 把關 | GitHub Actions `tests.yml` ＋ 擁有者 | 每個 PR | 防前視測試自動涵蓋新策略；AI 的程式要擁有者合併才進 main |
+
+- `futures/research_log.md`：研究日誌，只追加，失敗的假設也要記
+- `futures/trials_ledger.json`：累計試驗紀錄，多重檢定的 N 只增不減
+- 分 K 滿 3 年前只做探索、不驗收；達到 7/7 的策略只代表「值得前瞻驗證」，不代表可以交易
+- 研究網頁：https://claude.ai/artifact/AQCxPRPd8S8E4YZ7LxwxR6

@@ -1,0 +1,83 @@
+"""所有策略家族的防前視測試（自動涵蓋 STRATEGIES 與 INTRADAY 中的每一個，包含 AI 之後新增的）。
+
+第 t 根的部位只能用第 t−1 根收盤（含）以前的資訊 → 把第 T 根（含）之後的價格打亂，T 以前（含 T）的訊號必須不變。
+"""
+import numpy as np
+import pandas as pd
+import pytest
+
+from futures.strategies import STRATEGIES, PARAM_GRIDS, INTRADAY, INTRADAY_GRIDS
+
+
+def _daily(n=900, seed=0):
+    rng = np.random.default_rng(seed)
+    c = 10000 * np.exp(np.cumsum(rng.normal(0, 0.012, n)))
+    o = c * np.exp(rng.normal(0, 0.004, n))
+    d = pd.DataFrame({"open": o, "close": c, "high": np.maximum(o, c) * 1.005, "low": np.minimum(o, c) * 0.995,
+                      "volume": rng.integers(1000, 5000, n).astype(float)}, index=pd.bdate_range("2018-01-01", periods=n))
+    d["date"] = d.index
+    d["raw_close"], d["raw_open"] = d["close"], d["open"]
+    return d
+
+
+def _sessions(n_days=500, seed=1):
+    d = _daily(n_days * 2, seed).reset_index(drop=True)
+    days = pd.bdate_range("2018-01-01", periods=n_days)
+    d["date"] = np.repeat(days, 2)
+    d["session"] = np.tile(["night", "day"], n_days)
+    return d
+
+
+def _intraday(n_days=60, per=60, seed=2):
+    rng = np.random.default_rng(seed)
+    n = n_days * per
+    c = 20000 * np.exp(np.cumsum(rng.normal(0, 0.001, n)))
+    o = np.r_[c[0], c[:-1]] * np.exp(rng.normal(0, 0.0003, n))
+    d = pd.DataFrame({"open": o, "close": c, "high": np.maximum(o, c) * 1.0005, "low": np.minimum(o, c) * 0.9995})
+    d["date"] = np.repeat(pd.bdate_range("2026-01-01", periods=n_days), per)
+    d["session"] = "day"
+    return d
+
+
+def _perturb(b, T, seed=9):
+    rng = np.random.default_rng(seed)
+    x = b.copy()
+    k = len(x) - T
+    m = np.exp(np.cumsum(rng.normal(0, 0.05, k)))
+    for c in ("open", "high", "low", "close"):
+        x.loc[x.index[T:], c] = x[c].values[T:] * m
+    if "volume" in x:
+        x.loc[x.index[T:], "volume"] = rng.integers(1, 99999, k)
+    return x
+
+
+def _nq():
+    n = _daily(3000, 5)
+    n.index = pd.bdate_range("2016-01-01", periods=3000)
+    return n
+
+
+CASES = [(f, kind, PARAM_GRIDS[f]) for f, (kind, _) in STRATEGIES.items()] + \
+        [(f, "intraday", INTRADAY_GRIDS[f]) for f in INTRADAY]
+
+
+@pytest.mark.parametrize("family,kind,grid", CASES, ids=[c[0] for c in CASES])
+def test_no_lookahead(family, kind, grid):
+    b = {"daily": _daily, "session": _sessions, "intraday": _intraday}[kind]()
+    fn = INTRADAY[family] if kind == "intraday" else STRATEGIES[family][1]
+    extra = (_nq(),) if family == "nq_lead" else ()
+    for prm in grid[:: max(1, len(grid) // 4)]:                   # 每個家族抽幾組參數
+        for T in (len(b) // 3, len(b) // 2, 2 * len(b) // 3):
+            a = fn(b, *extra, **prm)
+            z = fn(_perturb(b, T), *extra, **prm)
+            pd.testing.assert_series_equal(a.iloc[:T + 1].fillna(0), z.iloc[:T + 1].fillna(0), check_names=False,
+                                           obj=f"{family} {prm} 在第 {T} 根以前被未來數據影響")
+            assert a.abs().max() <= 1 + 1e-9, "訊號必須在 −1～1 之間"
+
+
+@pytest.mark.parametrize("family", list(INTRADAY))
+def test_intraday_flat_at_session_end(family):
+    b = _intraday()
+    u = INTRADAY[family](b, **INTRADAY_GRIDS[family][0])
+    last = b["date"].ne(b["date"].shift(-1))
+    assert (u[last] == 0).all(), "當沖策略在時段最後一根必須沒有部位"

@@ -127,3 +127,55 @@ PARAM_GRIDS = {
     "gap_fade": [dict(k=k, vol_n=v) for k in (0.5, 1.0, 1.5, 2.0) for v in (20, 60)],
     "nq_lead": [dict(k=k) for k in (0.0, 0.005, 0.01, 0.02)],
 }
+
+
+# ---------------------------------------------------------------- 分 K（當沖：每個時段收盤前平倉）
+def _session_key(b):
+    """時段鍵：台指分 K 用（交易日, 日盤/夜盤），其他用交易日。"""
+    return b["date"].astype(str) + "|" + b["session"].astype(str) if "session" in b.columns else b["date"].astype(str)
+
+
+def _flat_at_session_end(u: pd.Series, key: pd.Series) -> pd.Series:
+    """每個時段的最後一根不持倉 → 部位在最後一根開盤平掉，不留倉到下一個時段。"""
+    last = key.ne(key.shift(-1))
+    return u.where(~last, 0.0)
+
+
+def orb(b, n=30, side="ls"):
+    """開盤區間突破：時段前 n 根的高低點；之後收盤突破高點做多、跌破低點做空（每個時段只進場一次），收盤前平倉。"""
+    key = _session_key(b)
+    k = b.groupby(key).cumcount()
+    rh = b["high"].where(k < n).groupby(key).cummax().groupby(key).ffill()
+    rl = b["low"].where(k < n).groupby(key).cummin().groupby(key).ffill()
+    sig = pd.Series(np.where(b["close"] > rh, 1.0, np.where(b["close"] < rl, -1.0, np.nan)), index=b.index)
+    sig[k < n] = np.nan                                    # 區間形成期間不判斷
+    first = sig.groupby(key).transform(lambda s: s.dropna().iloc[0] if s.notna().any() else 0.0)
+    started = sig.notna().groupby(key).cummax()
+    u = (first * started).astype(float)
+    if side == "long":
+        u = u.clip(lower=0)
+    u = u.groupby(key).shift(1).fillna(0.0)                # 第 t 根收盤確認 → 第 t+1 根開盤進場；不跨時段
+    return _flat_at_session_end(u, key)
+
+
+def open_drive(b, n=30, min_move=0.0):
+    """開盤動能延續：時段前 n 根的漲跌方向決定剩餘時間的方向（|報酬| > min_move 才做），收盤前平倉。"""
+    key = _session_key(b)
+    k = b.groupby(key).cumcount()
+    first_open = b["open"].groupby(key).transform("first")
+    ret_n = (b["close"] / first_open - 1).where(k == n - 1).groupby(key).ffill()
+    u = (np.sign(ret_n) * (ret_n.abs() > min_move)).where(k >= n - 1, 0.0).fillna(0.0)
+    u = u.groupby(key).shift(1).fillna(0.0)
+    return _flat_at_session_end(u, key)
+
+
+INTRADAY = {"orb": orb, "open_drive": open_drive}
+INTRADAY_GRIDS = {
+    "orb": [dict(n=n, side=s) for n in (5, 15, 30, 60) for s in ("ls", "long")],
+    "open_drive": [dict(n=n, min_move=m) for n in (5, 15, 30, 60) for m in (0.0, 0.002)],
+}
+# 60 分 K 的網格（以根數計）
+INTRADAY_GRIDS_60M = {
+    "orb": [dict(n=n, side=s) for n in (1, 2, 3) for s in ("ls", "long")],
+    "open_drive": [dict(n=n, min_move=m) for n in (1, 2, 3) for m in (0.0, 0.002)],
+}

@@ -1,0 +1,104 @@
+{
+ "NQ60m→MNQ|open_drive|b12338470333": {
+  "family": "open_drive",
+  "first_run": "2026-12-02",
+  "grid_size": 6,
+  "universe": "NQ60m→MNQ"
+ },
+ "NQ60m→MNQ|orb|eb4fbf841d8a": {
+  "family": "orb",
+  "first_run": "2026-12-02",
+  "grid_size": 6,
+  "universe": "NQ60m→MNQ"
+ },
+ "NQ→MNQ|bollinger_revert|3b30cabdf75a": {
+  "family": "bollinger_revert",
+  "first_run": "2026-12-02",
+  "grid_size": 12,
+  "universe": "NQ→MNQ"
+ },
+ "NQ→MNQ|donchian|a9d5261267e9": {
+  "family": "donchian",
+  "first_run": "2026-12-02",
+  "grid_size": 12,
+  "universe": "NQ→MNQ"
+ },
+ "NQ→MNQ|ma_cross|742915946678": {
+  "family": "ma_cross",
+  "first_run": "2026-12-02",
+  "grid_size": 18,
+  "universe": "NQ→MNQ"
+ },
+ "NQ→MNQ|rsi_revert|237cd37fccd3": {
+  "family": "rsi_revert",
+  "first_run": "2026-12-02",
+  "grid_size": 12,
+  "universe": "NQ→MNQ"
+ },
+ "NQ→MNQ|tsmom|98fee08923b2": {
+  "family": "tsmom",
+  "first_run": "2026-12-02",
+  "grid_size": 8,
+  "universe": "NQ→MNQ"
+ },
+ "TX1m→TMF|open_drive|b674cff4cb2e": {
+  "family": "open_drive",
+  "first_run": "2026-12-02",
+  "grid_size": 8,
+  "universe": "TX1m→TMF"
+ },
+ "TX1m→TMF|orb|132f1fe7e993": {
+  "family": "orb",
+  "first_run": "2026-12-02",
+  "grid_size": 8,
+  "universe": "TX1m→TMF"
+ },
+ "TX→TMF|bollinger_revert|3b30cabdf75a": {
+  "family": "bollinger_revert",
+  "first_run": "2026-12-02",
+  "grid_size": 12,
+  "universe": "TX→TMF"
+ },
+ "TX→TMF|donchian|a9d5261267e9": {
+  "family": "donchian",
+  "first_run": "2026-12-02",
+  "grid_size": 12,
+  "universe": "TX→TMF"
+ },
+ "TX→TMF|gap_fade|69e7693cfe0d": {
+  "family": "gap_fade",
+  "first_run": "2026-12-02",
+  "grid_size": 8,
+  "universe": "TX→TMF"
+ },
+ "TX→TMF|ma_cross|742915946678": {
+  "family": "ma_cross",
+  "first_run": "2026-12-02",
+  "grid_size": 18,
+  "universe": "TX→TMF"
+ },
+ "TX→TMF|nq_lead|3406fadd087e": {
+  "family": "nq_lead",
+  "first_run": "2026-12-02",
+  "grid_size": 4,
+  "universe": "TX→TMF"
+ },
+ "TX→TMF|rsi_revert|237cd37fccd3": {
+  "family": "rsi_revert",
+  "first_run": "2026-12-02",
+  "grid_size": 12,
+  "universe": "TX→TMF"
+ },
+ "TX→TMF|session_only|1e577371bd8a": {
+  "family": "session_only",
+  "first_run": "2026-12-02",
+  "grid_size": 6,
+  "universe": "TX→TMF"
+ },
+ "TX→TMF|tsmom|98fee08923b2": {
+  "family": "tsmom",
+  "first_run": "2026-12-02",
+  "grid_size": 8,
+  "universe": "TX→TMF"
+ }
+}
