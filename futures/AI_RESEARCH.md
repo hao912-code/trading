@@ -5,6 +5,8 @@
 
 ## 每週流程
 
+> 一律用 `python3`（有些環境的 `python` 指向沒裝套件的舊版本）。下方指令中的 `python` 都請換成 `python3`。
+
 1. **同步**：`git pull`，讀 `README.md`、本檔、`futures/research_log.md`（研究日誌）、`futures/trials_ledger.json`（累計試驗）。
 2. **更新數據**：`python -m futures update-data`（期交所 1 分 K、NQ 分 K）。
 3. **基準重跑**：`python -m futures research`，記下本週基準：各候選通過幾項、累計 N、分 K 累積到幾年。

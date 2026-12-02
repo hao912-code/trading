@@ -187,9 +187,15 @@ def run(n_perm: int = 500):
     grids = {u: run_grid(u, datas[u], db, run_tag) for u in datas}
     allg = pd.concat(grids.values(), ignore_index=True)
     n_trials = update_ledger(allg)                       # 累計（含過去各週 AI 加入的網格）
-    var_sr = float(allg["daily_sr_is"].var())
     log.info("本次 %d 組；累計試驗次數 N = %d", len(allg), n_trials)
     status = {u: dict(zip(("split", "years"), split_for(u, datas[u]))) for u in datas}
+    # Deflated Sharpe 的「試驗間 Sharpe 變異數」只用可驗收（數據 ≥ MIN_YEARS）的試驗估計：
+    # 不到 3 年的探索網格（例如 0.12 年的 1 分 K）Sharpe 起伏極大，混進來會把運氣門檻撐到年化 ~2.8，
+    # 讓多重檢定失去意義。試驗次數 N 仍然計入全部（含探索），所以這不會放寬「試越多門檻越高」的原則。
+    comparable = [u for u in datas if status[u]["years"] >= MIN_YEARS_FOR_ACCEPTANCE]
+    var_sr = float(allg[allg["universe"].isin(comparable)]["daily_sr_is"].var())
+    log.info("試驗間 Sharpe 變異數以 %s 的 %d 組估計（排除探索網格 %d 組）", "、".join(comparable),
+             int(allg["universe"].isin(comparable).sum()), int((~allg["universe"].isin(comparable)).sum()))
 
     candidates, leaderboard = [], []
     for (uni, fam), g in allg.groupby(["universe", "family"], sort=False):
@@ -226,7 +232,7 @@ def run(n_perm: int = 500):
     fac = factors.evaluate(factors.compute(datas["TX→TMF"]["daily"], datas["TX→TMF"]["nq"]), datas["TX→TMF"]["daily"], SPLIT)
     out = {
         "generated_at": datetime.now(timezone.utc).isoformat(timespec="seconds"), "run_tag": run_tag, "split": SPLIT,
-        "n_trials": n_trials, "n_this_run": len(allg), "status": status,
+        "n_trials": n_trials, "n_this_run": len(allg), "status": status, "var_sr_from": comparable,
         "min_years_for_acceptance": MIN_YEARS_FOR_ACCEPTANCE,
         "intraday": {u: {"from": str(pd.to_datetime(datas[u]["intraday"]["date"]).min().date()),
                          "to": str(pd.to_datetime(datas[u]["intraday"]["date"]).max().date()), "bars": len(datas[u]["intraday"])}
