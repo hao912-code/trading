@@ -1,0 +1,208 @@
+"""自主研究流程：事先宣告的網格 → 只用 IS 選參數 → 七大過度擬合驗證 → 正式驗收 → 報告 JSON。
+
+紀律
+  - 所有網格（strategies.PARAM_GRIDS）在看結果前就寫定；每一組都計入試驗次數 N（多重檢定用）
+  - 每個「商品 × 策略家族」只用 IS Sharpe 選一組（IS 交易數 ≥ 30）；IS Sharpe ≥ 0.3 才進驗證
+  - OOS（split 之後）只在驗證時看一次；驗證後不回頭調參數
+"""
+from __future__ import annotations
+
+import json
+import logging
+import os
+import sqlite3
+from datetime import datetime, timezone
+
+import numpy as np
+import pandas as pd
+
+from . import engine, factors, validate
+from .data import session_bars, daily_bars, yahoo_bars
+from .specs import SPECS
+from .strategies import STRATEGIES, PARAM_GRIDS
+
+log = logging.getLogger(__name__)
+SPLIT = "2022-01-01"
+NIGHT_START = "2017-05-15"          # 夜盤開始日
+OUT = os.path.join("results", "futures")
+UNIVERSES = {
+    # 名稱: (價格資料, 下單商品規格, 資金, 適用的策略種類)
+    "TX→TMF": ("TX", "TMF", 2_000_000, ("daily", "session")),
+    "NQ→MNQ": ("NQ", "MNQ", 100_000, ("daily",)),
+}
+DESCRIPTIONS = {
+    "ma_cross": "均線交叉：快線在慢線之上做多（ls 版之下做空）",
+    "donchian": "通道突破：突破 N 日高點做多、跌破 M 日低點出場（ls 版對稱做空）",
+    "tsmom": "時間序列動量：過去 N 日漲就做多（ls 版跌就做空）",
+    "rsi_revert": "多頭趨勢中的短線超賣：收盤在長均線之上且 RSI 低於門檻時買進，RSI > 50 出場",
+    "bollinger_revert": "布林通道回歸：跌破 −k 個標準差買進、回到均線出場（ls 版對稱）",
+    "session_only": "時段效應：只在夜盤（或日盤）持有多單，可加趨勢濾網",
+    "gap_fade": "夜盤過度反應回補：夜盤漲跌超過 k 倍標準差時，日盤反向操作",
+    "nq_lead": "美股領先：日盤方向跟隨美國前一交易日 NQ 漲跌",
+}
+
+
+def load_universe(name: str) -> dict:
+    src = UNIVERSES[name][0]
+    if src == "TX":
+        sb = session_bars("TX", "2008-01-01")
+        db = daily_bars("TX").copy()
+        db["date"] = db.index
+        db["raw_open"] = sb.groupby("date")["raw_open"].first().reindex(db.index).values
+        nq = yahoo_bars("NQ=F", "1d")
+        return {"daily": db, "session": sb, "nq": nq}
+    nq = yahoo_bars("NQ=F", "1d").copy()
+    nq = nq[nq.index >= "2001-01-01"]
+    nq["date"] = nq.index
+    nq["roll"] = False
+    return {"daily": nq, "nq": nq}
+
+
+def _bars_for(family: str, kind: str, data: dict) -> pd.DataFrame:
+    if kind == "daily":
+        return data["daily"]
+    sb = data["session"]
+    if family in ("session_only", "gap_fade"):
+        sb = sb[sb["date"] >= NIGHT_START]
+    return sb.reset_index(drop=True)
+
+
+def _signal(family: str, bars: pd.DataFrame, params: dict, data: dict) -> pd.Series:
+    fn = STRATEGIES[family][1]
+    return fn(bars, data["nq"], **params) if family == "nq_lead" else fn(bars, **params)
+
+
+def run_grid(uni: str, data: dict, db: sqlite3.Connection, run_tag: str) -> pd.DataFrame:
+    price_src, spec_name, cap, kinds = UNIVERSES[uni]
+    spec = SPECS[spec_name]
+    rows = []
+    for fam, (kind, _) in STRATEGIES.items():
+        if kind not in kinds or (fam == "nq_lead" and price_src != "TX"):
+            continue
+        bars = _bars_for(fam, kind, data)
+        for prm in PARAM_GRIDS[fam]:
+            units = _signal(fam, bars, prm, data)
+            pos = engine.size_contracts(units, bars, spec, cap)
+            res = engine.run(bars, pos, spec, cap)
+            m_is, m_oos = engine.metrics(res, end=pd.Timestamp(SPLIT) - pd.Timedelta(days=1)), engine.metrics(res, start=SPLIT)
+            r = res["daily"]["ret"]
+            r_is = r[r.index < SPLIT]
+            rows.append({"universe": uni, "family": fam, "kind": kind, "params": prm, "key": str(sorted(prm.items())),
+                         "is_sharpe": m_is.get("Sharpe", np.nan), "is_trades": m_is.get("交易數", 0),
+                         "daily_sr_is": r_is.mean() / r_is.std() if r_is.std() > 0 else np.nan,
+                         "m_is": m_is, "m_oos": m_oos, "ret": r, "pos": pos, "bars": bars, "res": res})
+            db.execute("INSERT INTO runs VALUES (?,?,?,?,?,?,?,?)",
+                       (run_tag, datetime.now(timezone.utc).isoformat(timespec="seconds"), uni, fam,
+                        json.dumps(prm), json.dumps(m_is, default=float), json.dumps(m_oos, default=float), spec_name))
+        log.info("  %s %-16s %d 組", uni, fam, len(PARAM_GRIDS[fam]))
+    db.commit()
+    return pd.DataFrame(rows)
+
+
+def _clean(o):
+    """遞迴把 NaN / inf / numpy 型別轉成 JSON 可接受的值。"""
+    if isinstance(o, dict):
+        return {str(k): _clean(v) for k, v in o.items()}
+    if isinstance(o, (list, tuple)):
+        return [_clean(v) for v in o]
+    if isinstance(o, (np.integer,)):
+        return int(o)
+    if isinstance(o, (float, np.floating)):
+        return float(o) if np.isfinite(o) else None
+    if isinstance(o, (np.bool_,)):
+        return bool(o)
+    return o
+
+
+def _series(s: pd.Series, nd=2) -> dict:
+    return {"t": [d.strftime("%Y-%m-%d") for d in s.index], "v": [None if not np.isfinite(x) else round(float(x), nd) for x in s.values]}
+
+
+def run(n_perm: int = 500):
+    os.makedirs(OUT, exist_ok=True)
+    db = sqlite3.connect(os.path.join(OUT, "runs.sqlite"))
+    db.execute("CREATE TABLE IF NOT EXISTS runs (run_tag, ts, universe, family, params, metrics_is, metrics_oos, instrument)")
+    run_tag = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S")
+    datas = {u: load_universe(u) for u in UNIVERSES}
+    grids = {u: run_grid(u, datas[u], db, run_tag) for u in UNIVERSES}
+    allg = pd.concat(grids.values(), ignore_index=True)
+    n_trials = len(allg)
+    var_sr = float(allg["daily_sr_is"].var())
+    log.info("總試驗次數 N = %d", n_trials)
+
+    candidates, leaderboard = [], []
+    for (uni, fam), g in allg.groupby(["universe", "family"], sort=False):
+        ok = g[g["is_trades"] >= 30]
+        best = ok.loc[ok["is_sharpe"].idxmax()] if len(ok) and ok["is_sharpe"].notna().any() else None
+        leaderboard.append({"universe": uni, "family": fam, "grid": len(g), "best_params": best["params"] if best is not None else None,
+                            "best_is_sharpe": float(best["is_sharpe"]) if best is not None else None,
+                            "median_is_sharpe": float(g["is_sharpe"].median()), "share_positive": float((g["is_sharpe"] > 0).mean())})
+        if best is not None and best["is_sharpe"] >= 0.3:
+            candidates.append((uni, fam, best, g))
+
+    price_src_map = {u: v[0] for u, v in UNIVERSES.items()}
+    reports = []
+    for uni, fam, best, g in candidates:
+        spec = SPECS[UNIVERSES[uni][1]]
+        cap = UNIVERSES[uni][2]
+        ctx = {"bars": best["bars"], "pos": best["pos"], "spec": spec, "capital": cap, "split": SPLIT,
+               "params": best["params"], "grid": PARAM_GRIDS[fam],
+               "grid_is_sr": dict(zip(g["key"], g["is_sharpe"])),
+               "grid_returns": dict(zip(g["key"], g["ret"])), "grid_trades": dict(zip(g["key"], g["is_trades"])),
+               "n_trials": n_trials, "var_sr_daily": var_sr, "n_perm": n_perm}
+        checks, extra = validate.run_checks(ctx)
+        passed = sum(c["passed"] for c in checks)
+        res = best["res"]
+        log.info("  驗證 %s %-16s %s → %d/7", uni, fam, best["params"], passed)
+        reports.append(_candidate_report(uni, fam, best, res, checks, extra, spec, cap, datas[uni], price_src_map[uni]))
+
+    fac = factors.evaluate(factors.compute(datas["TX→TMF"]["daily"], datas["TX→TMF"]["nq"]), datas["TX→TMF"]["daily"], SPLIT)
+    out = {
+        "generated_at": datetime.now(timezone.utc).isoformat(timespec="seconds"), "run_tag": run_tag, "split": SPLIT,
+        "n_trials": n_trials,
+        "data": {"TX": {"from": str(datas["TX→TMF"]["daily"].index.min().date()), "to": str(datas["TX→TMF"]["daily"].index.max().date()),
+                        "bars": len(datas["TX→TMF"]["daily"]), "sessions": len(datas["TX→TMF"]["session"])},
+                 "NQ": {"from": str(datas["NQ→MNQ"]["daily"].index.min().date()), "to": str(datas["NQ→MNQ"]["daily"].index.max().date()),
+                        "bars": len(datas["NQ→MNQ"]["daily"])}},
+        "specs": {k: vars(v) for k, v in SPECS.items()},
+        "universes": {u: {"price": v[0], "instrument": v[1], "capital": v[2]} for u, v in UNIVERSES.items()},
+        "leaderboard": leaderboard,
+        "factors": fac.reset_index().rename(columns={"index": "factor"}).replace({np.nan: None}).to_dict("records"),
+        "candidates": reports, "descriptions": DESCRIPTIONS,
+    }
+    path = os.path.join(OUT, "report.json")
+    with open(path, "w") as fh:
+        json.dump(_clean(out), fh, ensure_ascii=False, allow_nan=False)      # NaN/inf 不是合法 JSON → 轉成 null
+    log.info("報告 → %s（%d 個候選）", path, len(reports))
+    return out
+
+
+def _candidate_report(uni, fam, best, res, checks, extra, spec, cap, data, price_src) -> dict:
+    d = res["daily"]
+    cum = d["pnl"].cumsum() / cap
+    dd = cum - cum.cummax()
+    px = data["daily"]["raw_close"]
+    bench = (px.pct_change().fillna(0)).reindex(d.index).fillna(0).cumsum()      # 1 倍名目的買進持有（不複利）
+    tr = res["trades"].copy()
+    bars = best["bars"]
+    if len(tr):
+        tr["entry_date"] = [str(pd.Timestamp(bars["date"].iloc[i]).date()) for i in tr["entry_i"]]
+        tr["exit_date"] = [str(pd.Timestamp(bars["date"].iloc[min(i, len(bars) - 1)]).date()) for i in tr["exit_i"]]
+    keep = ["side", "entry", "exit", "entry_date", "exit_date", "qty", "entry_price", "exit_price", "bars", "points",
+            "pnl", "cost", "mfe_points", "mae_points"]
+    m_full = engine.metrics(res)
+    wf = extra["walk_forward"]
+    return {
+        "id": f"{uni}|{fam}", "universe": uni, "family": fam, "params": best["params"], "kind": best["kind"],
+        "instrument": spec.symbol, "capital": cap, "currency": spec.currency, "description": DESCRIPTIONS[fam],
+        "metrics": {"IS": best["m_is"], "OOS": best["m_oos"], "全期": m_full},
+        "checks": checks, "passed": sum(c["passed"] for c in checks), "accepted": all(c["passed"] for c in checks),
+        "equity": {"t": [x.strftime("%Y-%m-%d") for x in d.index], "cum": [round(float(x), 5) for x in cum.values],
+                   "dd": [round(float(x), 5) for x in dd.values], "bench": [round(float(x), 5) for x in bench.values]},
+        "price": _series(px.reindex(d.index).ffill(), 2),
+        "trades": tr[keep].round(2).to_dict("records") if len(tr) else [],
+        "yearly": {str(k): round(float(v), 5) for k, v in extra["yearly"].items()},
+        "walk_forward": {"t": [x.strftime("%Y-%m-%d") for x in wf.index], "cum": [round(float(x), 5) for x in wf.cumsum().values]},
+        "null_sharpes": [round(float(x), 3) for x in extra["null_sharpes"] if np.isfinite(x)],
+        "bootstrap": extra["bootstrap"],
+    }

@@ -1,0 +1,289 @@
+<title>期貨策略研究室</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;600;700;800&family=Noto+Sans+TC:wght@400;500;700&display=swap" rel="stylesheet">
+<style>
+/* VOICE work：給自己看的研究終端，像基金月報的 tearsheet
+   IDEA 印出來的策略績效單：結論在最上面，一張大資金曲線，旁邊是七大驗證的打勾欄
+   PICTURE 資金曲線（樣本內/外分界、回撤帶）＋價格圖上的進出場點
+   COLOUR 白底、深墨、黃色只墊在結論數字下；台股慣例：紅＝漲/獲利/多，綠＝跌/虧損/空
+   TYPE Manrope 800 數字＋Noto Sans TC 內文
+   LAYOUT 筆電：標題與策略選單橫跨，下方左 2/3 資金曲線、右 1/3 驗證欄；手機：依序堆疊 */
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#101418);--ink:light-dark(#101418,#eef1f4);--mute:light-dark(#5b6670,#9aa6b1);--rule:light-dark(#dde2e7,#2a323a);--panel:light-dark(#f6f7f9,#161c22);--hi:light-dark(#ffd84a,#6b5a12);--up:light-dark(#d0021b,#ff5a6e);--dn:light-dark(#0a8a4a,#35c27c);--line:light-dark(#101418,#eef1f4);--bench:light-dark(#9aa6b1,#5b6670);--oos:light-dark(#fff6cf,#231f0c)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.55 Manrope,"Noto Sans TC",system-ui,sans-serif;overflow-x:clip}
+.band{padding-block:clamp(18px,3vw,36px);padding-left:max(5vw,16px,env(safe-area-inset-left,0px));padding-right:max(5vw,16px,env(safe-area-inset-right,0px))}
+.wrap{max-width:1240px;margin:0 auto}
+h1{font-size:clamp(28px,3.6vw,44px);line-height:1.08;letter-spacing:-.02em;margin:0 0 6px;font-weight:800}
+h2{font-size:20px;margin:0 0 10px;letter-spacing:-.01em}
+h3{font-size:16px;margin:0 0 6px}
+p{margin:0 0 8px}
+.mute{color:var(--mute)}
+.small{font-size:13px}
+.picker{display:flex;flex-wrap:wrap;gap:6px;margin:14px 0 4px}
+.chip{border:1px solid var(--rule);background:var(--bg);color:var(--ink);border-radius:999px;padding:7px 12px;font:600 13px Manrope,"Noto Sans TC",sans-serif;cursor:pointer;white-space:nowrap}
+.chip:hover{border-color:var(--ink)}
+.chip[aria-pressed=true]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+.chip b{font-weight:800;margin-left:6px}
+.kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(7.2em,1fr));gap:2px;margin:14px 0 0;border-top:3px solid var(--ink)}
+.kpi{padding:10px 10px 8px 0}
+.kpi .v{font:800 clamp(22px,2.6vw,30px)/1.1 Manrope,sans-serif;white-space:nowrap}
+.kpi .l{font-size:13px;color:var(--mute)}
+.verdict{display:inline-block;background:var(--hi);color:var(--ink);padding:2px 8px;font-weight:800}
+.main{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,1fr);gap:28px;margin-top:18px}
+@media(max-width:900px){.main{grid-template-columns:minmax(0,1fr)}}
+.fig{position:relative;height:360px}.fig.s{height:220px}.fig.p{height:380px}
+.fig>svg{position:absolute;inset:0;width:100%;height:100%;overflow:visible}
+svg text{font:12px Manrope,"Noto Sans TC",sans-serif;fill:var(--mute);paint-order:stroke;stroke:var(--bg);stroke-width:4px}
+.checks{list-style:none;margin:0;padding:0;border-top:3px solid var(--ink)}
+.checks li{display:grid;grid-template-columns:26px minmax(0,1fr);gap:6px;padding:9px 0;border-bottom:1px solid var(--rule)}
+.mark{font-weight:800;font-size:16px}.ok{color:var(--up)}.no{color:var(--mute)}
+.checks .n{font-weight:700}.checks .r{font-size:13px;color:var(--mute)}
+.legend{display:flex;flex-wrap:wrap;gap:14px;font-size:13px;color:var(--mute);margin:4px 0 6px}
+.sw{display:inline-block;width:14px;height:3px;vertical-align:middle;margin-right:5px}
+.bar{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin:6px 0}
+.grid3{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:28px}
+@media(max-width:900px){.grid3{grid-template-columns:minmax(0,1fr)}}
+.scroll{overflow-x:auto}
+table{border-collapse:collapse;width:100%;font-size:13.5px}
+th,td{padding:7px 8px;border-bottom:1px solid var(--rule);text-align:right;white-space:nowrap}
+th{font-weight:700;color:var(--mute);cursor:pointer;user-select:none;border-bottom:2px solid var(--ink)}
+th:first-child,td:first-child,.tl{text-align:left}
+tbody tr:hover{background:var(--panel)}
+tr.sel{background:var(--hi)!important}
+.pos{color:var(--up)}.neg{color:var(--dn)}
+.yr{display:grid;grid-template-columns:3.2em minmax(0,1fr) 4.6em;align-items:center;gap:8px;font-size:13px;padding:2px 0}
+.yr .t{position:relative;height:14px}
+.yr .t i{position:absolute;top:0;bottom:0}
+.yr .t::before{content:"";position:absolute;left:50%;top:-2px;bottom:-2px;border-left:1px solid var(--rule)}
+.note{border-left:3px solid var(--ink);padding:4px 0 4px 12px;margin:10px 0}
+#load{padding:40px 0;font-size:15px}
+details summary{cursor:pointer;font-weight:700;margin:6px 0}
+.pager{display:flex;gap:6px;align-items:center;justify-content:flex-end;margin-top:8px;font-size:13px}
+@media(max-width:600px){table{font-size:13px}th,td{padding:6px 4px}.fig{height:300px}.fig.p{height:320px}}
+</style>
+
+<div class="band"><div class="wrap">
+  <h1 id="title">期貨策略研究室</h1>
+  <p class="mute" id="sub">大台／小台／微台與 NQ：資料、因子、回測、七大過度擬合驗證</p>
+  <div id="load" class="mute">讀取研究結果中…</div>
+  <div id="app" hidden>
+    <div class="picker" id="picker" role="toolbar" aria-label="選擇策略"></div>
+    <div class="kpis" id="kpis"></div>
+    <div class="main">
+      <section>
+        <h2 id="eqTitle">資金曲線</h2>
+        <div class="legend"><span><i class="sw" style="background:var(--line)"></i>策略（佔初始資金）</span><span><i class="sw" style="background:var(--bench)"></i>買進持有 1 倍</span><span><i class="sw" style="background:var(--oos);height:10px"></i>樣本外</span></div>
+        <div class="fig" id="eq"></div>
+        <div class="fig s" id="dd" style="height:110px"></div>
+      </section>
+      <section>
+        <h2>七大過度擬合驗證</h2>
+        <ul class="checks" id="checks"></ul>
+        <p class="small mute" id="params" style="margin-top:10px"></p>
+      </section>
+    </div>
+  </div>
+</div></div>
+
+<div class="band" id="pxBand" hidden><div class="wrap">
+  <h2>價格與進出場點位</h2>
+  <div class="bar" id="ranges"></div>
+  <div class="legend"><span style="color:var(--up)">▲ 多單進場</span><span style="color:var(--dn)">▼ 空單進場</span><span>● 出場</span><span>連線紅＝獲利、綠＝虧損（台股慣例）</span></div>
+  <div class="fig p" id="px"></div>
+</div></div>
+
+<div class="band" id="trBand" hidden><div class="wrap">
+  <h2 id="trTitle">交易明細</h2>
+  <div class="bar"><button class="chip" data-f="all" aria-pressed="true">全部</button><button class="chip" data-f="win" aria-pressed="false">獲利</button><button class="chip" data-f="loss" aria-pressed="false">虧損</button><span class="small mute">點選一列會把價格圖移到那筆交易</span></div>
+  <div class="scroll"><table id="trades"></table></div>
+  <div class="pager" id="pager"></div>
+</div></div>
+
+<div class="band" id="diagBand" hidden><div class="wrap">
+  <div class="grid3">
+    <section><h3>逐年報酬（佔初始資金）</h3><div id="yearly"></div></section>
+    <section><h3>Walk-forward：每年用過去 5 年重選參數</h3><div class="fig s" id="wf"></div><p class="small mute" id="wfNote"></p></section>
+    <section><h3>隨機對照：部位隨機平移 500 次的 Sharpe</h3><div class="fig s" id="perm"></div><p class="small mute" id="bootNote"></p></section>
+  </div>
+</div></div>
+
+<div class="band" id="refBand" hidden><div class="wrap">
+  <h2>全部策略家族（只看樣本內選參數）</h2>
+  <div class="scroll"><table id="board"></table></div>
+  <details style="margin-top:18px"><summary>因子庫：時間序列 IC（大台日 K，對下一日報酬）</summary><div class="scroll"><table id="factors"></table></div></details>
+  <details><summary>方法與限制</summary><div id="method" class="small"></div></details>
+</div></div>
+
+<script>
+{
+const $ = s => document.querySelector(s);
+const esc = v => String(v ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const pct = (v, d = 1) => v == null || !isFinite(v) ? "–" : (v * 100).toFixed(d) + "%";
+const num = (v, d = 2) => v == null || !isFinite(v) ? "–" : Number(v).toFixed(d);
+const money = (v, cur) => v == null || !isFinite(v) ? "–" : (cur === "USD" ? "$" : "NT$") + Math.round(v).toLocaleString();
+const sgn = v => v > 0 ? "pos" : v < 0 ? "neg" : "";
+const FAM = {ma_cross:"均線交叉", donchian:"通道突破", tsmom:"時間序列動量", rsi_revert:"RSI 超賣回歸", bollinger_revert:"布林回歸", session_only:"夜盤效應", gap_fade:"夜盤反向回補", nq_lead:"美股領先"};
+let R, cur, range = null, sel = -1, filt = "all", page = 0, sortK = "entry_date", sortD = 1;
+
+async function load() {
+  const res = await fetch("report.json");
+  const reader = res.body.getReader(); let got = 0, chunks = [];
+  for (;;) { const {done, value} = await reader.read(); if (done) break; chunks.push(value); got += value.length; $("#load").textContent = `讀取研究結果中… ${(got / 1e6).toFixed(1)} MB`; }
+  const buf = new Uint8Array(got); let o = 0; for (const c of chunks) { buf.set(c, o); o += c.length; }
+  return JSON.parse(new TextDecoder().decode(buf));
+}
+
+function svgBox(el) { const W = el.clientWidth, H = el.clientHeight; return {W, H}; }
+function scaleX(t0, t1, a, b) { return t => a + (t - t0) / (t1 - t0 || 1) * (b - a); }
+function scaleY(v0, v1, a, b) { return v => b - (v - v0) / (v1 - v0 || 1) * (b - a); }
+function ticks(lo, hi, n) { const s = (hi - lo) / n, p = 10 ** Math.floor(Math.log10(s || 1)), m = [1, 2, 2.5, 5, 10].find(k => k * p >= s) * p; const out = []; for (let v = Math.ceil(lo / m) * m; v <= hi + 1e-9; v += m) out.push(+v.toFixed(10)); return out; }
+const T = s => Date.parse(s);
+
+function pick(id) {
+  cur = R.candidates.find(c => c.id === id); sel = -1; page = 0; filt = "all";
+  document.querySelectorAll("#picker .chip").forEach(b => b.setAttribute("aria-pressed", b.dataset.id === id));
+  document.querySelectorAll("[data-f]").forEach(b => b.setAttribute("aria-pressed", b.dataset.f === "all"));
+  const n = cur.trades.length, dense = n / cur.equity.t.length > 0.2;
+  const last = T(cur.equity.t.at(-1));
+  range = [last - (dense ? 183 : 3 * 365) * 864e5, last];
+  try { location.hash = cur.family + "-" + (cur.universe.startsWith("NQ") ? "nq" : "tx"); } catch (e) {}
+  render();
+}
+
+function render() {
+  const c = cur, m = c.metrics, cy = c.currency;
+  $("#title").textContent = c.accepted ? `${FAM[c.family]}通過七大驗證，可進入正式驗收` : `${c.universe.split("→")[0]}・${FAM[c.family]}：通過 ${c.passed}／7，尚未驗收`;
+  $("#sub").textContent = `${c.description}。下單商品 ${c.instrument}，資金 ${money(c.capital, cy)}，名目 1 倍；樣本內至 ${R.split} 前，之後為樣本外。`;
+  const k = [["樣本內 Sharpe", num(m.IS.Sharpe)], ["樣本外 Sharpe", num(m.OOS.Sharpe)], ["全期年化報酬", pct(m["全期"]["年化報酬"])],
+    ["最大回撤", pct(m["全期"]["最大回撤"])], ["交易數", m["全期"]["交易數"]], ["勝率", pct(m["全期"]["勝率"], 0)], ["獲利因子", num(m["全期"]["獲利因子"])]];
+  $("#kpis").innerHTML = `<div class="kpi"><div class="v"><span class="verdict">${c.passed}/7</span></div><div class="l">${c.accepted ? "正式驗收：通過" : "正式驗收：未通過"}</div></div>` +
+    k.map(([l, v]) => `<div class="kpi"><div class="v">${esc(v)}</div><div class="l">${l}</div></div>`).join("");
+  $("#checks").innerHTML = c.checks.map(x => `<li><span class="mark ${x.passed ? "ok" : "no"}">${x.passed ? "✓" : "✗"}</span><div><div class="n">${esc(x.name)}</div><div>${esc(x.value)}</div><div class="r">${esc(x.rule)}</div></div></li>`).join("");
+  $("#params").textContent = "參數：" + Object.entries(c.params).map(([a, b]) => `${a}=${b}`).join("、") + `（從 ${R.leaderboard.find(l => l.universe === c.universe && l.family === c.family)?.grid ?? "?"} 組中只用樣本內選出）`;
+  const fin = c.equity.cum.at(-1), b = c.equity.bench.at(-1);
+  $("#eqTitle").textContent = `資金曲線：累計 ${pct(fin, 0)}，買進持有 ${pct(b, 0)}`;
+  $("#trTitle").textContent = `交易明細（${c.trades.length} 筆）`;
+  drawRanges(); drawEq(); drawDD(); drawPx(); drawTrades(); drawYearly(); drawWF(); drawPerm();
+}
+
+function drawEq() {
+  const el = $("#eq"), {W, H} = svgBox(el), c = cur, e = c.equity; if (W < 80 || H < 40) return;
+  const L = 52, Rr = 14, Tp = 10, B = 26, t = e.t.map(T);
+  const lo = Math.min(0, ...e.cum, ...e.bench), hi = Math.max(...e.cum, ...e.bench);
+  const x = scaleX(t[0], t.at(-1), L, W - Rr), y = scaleY(lo, hi, Tp, H - B), sp = x(T(R.split));
+  const path = arr => arr.map((v, i) => (i ? "L" : "M") + x(t[i]).toFixed(1) + "," + y(v).toFixed(1)).join("");
+  const yt = ticks(lo, hi, 5), years = [...new Set(e.t.map(s => +s.slice(0, 4)))].filter((v, i, a) => W > 520 || i % 2 === 0);
+  el.innerHTML = `<svg><rect x="${sp}" y="${Tp}" width="${W - Rr - sp}" height="${H - B - Tp}" fill="var(--oos)"/>` +
+    yt.map(v => `<line x1="${L}" x2="${W - Rr}" y1="${y(v)}" y2="${y(v)}" stroke="var(--rule)"/><text x="${L - 6}" y="${y(v) + 4}" text-anchor="end">${(v * 100).toFixed(0)}%</text>`).join("") +
+    years.filter(v => v % (W > 700 ? 2 : 4) === 0).map(v => `<text x="${x(Date.UTC(v, 0, 1))}" y="${H - 6}" text-anchor="middle">${v}</text>`).join("") +
+    `<line x1="${L}" x2="${W - Rr}" y1="${y(0)}" y2="${y(0)}" stroke="var(--ink)" stroke-width=".8"/>` +
+    `<path d="${path(e.bench)}" fill="none" stroke="var(--bench)" stroke-width="1.4"/><path d="${path(e.cum)}" fill="none" stroke="var(--line)" stroke-width="2.2"/>` +
+    `<text x="${sp + 6}" y="${Tp + 14}">樣本外 →</text><text x="${W - Rr}" y="${y(e.cum.at(-1)) - 8}" text-anchor="end" style="fill:var(--ink);font-weight:800">${pct(e.cum.at(-1), 0)}</text></svg>`;
+}
+function drawDD() {
+  const el = $("#dd"), {W, H} = svgBox(el), e = cur.equity, t = e.t.map(T), L = 52, Rr = 14; if (W < 80 || H < 40) return;
+  const lo = Math.min(...e.dd), x = scaleX(t[0], t.at(-1), L, W - Rr), y = scaleY(lo, 0, 6, H - 6);
+  const d = "M" + x(t[0]) + "," + y(0) + e.dd.map((v, i) => "L" + x(t[i]).toFixed(1) + "," + y(v).toFixed(1)).join("") + "L" + x(t.at(-1)) + "," + y(0) + "Z";
+  const im = e.dd.indexOf(lo);
+  el.innerHTML = `<svg><path d="${d}" fill="var(--dn)" opacity=".35"/><text x="${L - 6}" y="${y(0) + 4}" text-anchor="end">0%</text><text x="${L - 6}" y="${y(lo) + 4}" text-anchor="end">${pct(lo, 0)}</text><text x="${Math.min(x(t[im]) + 6, W - 120)}" y="${y(lo) + 4}">最大回撤 ${e.t[im]}</text></svg>`;
+}
+
+function drawRanges() {
+  const opts = [["3 個月", 92], ["6 個月", 183], ["1 年", 365], ["3 年", 1095], ["全部", 99999]];
+  $("#ranges").innerHTML = opts.map(([l, d]) => `<button class="chip" data-d="${d}" aria-pressed="false">${l}</button>`).join("") + `<span class="small mute" id="rangeTxt"></span>`;
+  document.querySelectorAll("#ranges [data-d]").forEach(b => b.onclick = () => { const last = T(cur.equity.t.at(-1)); range = [Math.max(T(cur.price.t[0]), last - b.dataset.d * 864e5), last]; sel = -1; drawPx(); drawTrades(); });
+}
+function drawPx() {
+  const el = $("#px"), {W, H} = svgBox(el), P = cur.price, L = 58, Rr = 14, Tp = 12, B = 26; if (W < 80 || H < 40) return;
+  const idx = P.t.map(T), keep = idx.map((v, i) => v >= range[0] && v <= range[1] ? i : -1).filter(i => i >= 0 && P.v[i] != null);
+  if (!keep.length) { el.innerHTML = ""; return; }
+  const vs = keep.map(i => P.v[i]), lo = Math.min(...vs), hi = Math.max(...vs), pad = (hi - lo) * .06;
+  const x = scaleX(idx[keep[0]], idx[keep.at(-1)], L, W - Rr), y = scaleY(lo - pad, hi + pad, Tp, H - B);
+  const line = keep.map((i, k) => (k ? "L" : "M") + x(idx[i]).toFixed(1) + "," + y(P.v[i]).toFixed(1)).join("");
+  const tr = cur.trades.map((t, i) => ({...t, i})).filter(t => T(t.exit_date) >= range[0] && T(t.entry_date) <= range[1]);
+  const marks = tr.map(t => {
+    const x1 = x(T(t.entry_date)), y1 = y(t.entry_price), x2 = x(T(t.exit_date)), y2 = y(t.exit_price), up = t.side === "多", col = t.pnl > 0 ? "var(--up)" : "var(--dn)", s = t.i === sel;
+    return `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="${col}" stroke-width="${s ? 3 : 1.4}" opacity="${s ? 1 : .7}"/>` +
+      `<path d="M${x1},${y1 + (up ? 7 : -7)} l-5,${up ? 8 : -8} h10z" transform="translate(0,${up ? 0 : 0})" fill="${up ? "var(--up)" : "var(--dn)"}" ${up ? "" : ""}/>` +
+      `<circle cx="${x2}" cy="${y2}" r="${s ? 4.5 : 3}" fill="var(--bg)" stroke="var(--ink)" stroke-width="1.5"/>`;
+  }).join("");
+  const yt = ticks(lo - pad, hi + pad, 5), span = (idx[keep.at(-1)] - idx[keep[0]]) / 864e5;
+  const xt = []; const d0 = new Date(idx[keep[0]]), step = span > 1500 ? 12 : span > 500 ? 6 : span > 150 ? 2 : 1;
+  for (let d = new Date(Date.UTC(d0.getUTCFullYear(), d0.getUTCMonth() + 1, 1)); d.getTime() <= idx[keep.at(-1)]; d.setUTCMonth(d.getUTCMonth() + step)) xt.push(d.getTime());
+  el.innerHTML = `<svg>` + yt.map(v => `<line x1="${L}" x2="${W - Rr}" y1="${y(v)}" y2="${y(v)}" stroke="var(--rule)"/><text x="${L - 6}" y="${y(v) + 4}" text-anchor="end">${v.toLocaleString()}</text>`).join("") +
+    xt.filter((v, i) => W > 520 || i % 2 === 0).map(v => { const d = new Date(v); return `<text x="${x(v)}" y="${H - 6}" text-anchor="middle">${step >= 12 ? d.getUTCFullYear() : d.getUTCFullYear() + "/" + (d.getUTCMonth() + 1)}</text>`; }).join("") +
+    `<defs><clipPath id="pc"><rect x="${L}" y="0" width="${W - L - Rr}" height="${H - B}"/></clipPath></defs><g clip-path="url(#pc)"><path d="${line}" fill="none" stroke="var(--bench)" stroke-width="1.3"/>${marks}</g></svg>`;
+  $("#rangeTxt").textContent = `${new Date(idx[keep[0]]).toISOString().slice(0, 10)} ～ ${new Date(idx[keep.at(-1)]).toISOString().slice(0, 10)}，${tr.length} 筆交易`;
+}
+
+const COLS = [["#", "i"], ["方向", "side"], ["進場", "entry"], ["出場", "exit"], ["口數", "qty"], ["進場價", "entry_price"], ["出場價", "exit_price"], ["點數", "points"], ["損益", "pnl"], ["成本", "cost"], ["MFE", "mfe_points"], ["MAE", "mae_points"]];
+function drawTrades() {
+  let rows = cur.trades.map((t, i) => ({...t, i}));
+  if (filt === "win") rows = rows.filter(t => t.pnl > 0); if (filt === "loss") rows = rows.filter(t => t.pnl <= 0);
+  rows.sort((a, b) => (a[sortK] > b[sortK] ? 1 : a[sortK] < b[sortK] ? -1 : 0) * sortD);
+  const per = 25, pages = Math.max(1, Math.ceil(rows.length / per)); page = Math.min(page, pages - 1);
+  const show = rows.slice(page * per, page * per + per), cy = cur.currency;
+  $("#trades").innerHTML = `<thead><tr>${COLS.map(([h, k]) => `<th data-k="${k}">${h}${sortK === k ? (sortD > 0 ? " ↑" : " ↓") : ""}</th>`).join("")}</tr></thead><tbody>` +
+    show.map(t => `<tr data-i="${t.i}" class="${t.i === sel ? "sel" : ""}"><td>${t.i + 1}</td><td class="tl ${t.side === "多" ? "pos" : "neg"}">${esc(t.side)}</td><td class="tl">${esc(t.entry)}</td><td class="tl">${esc(t.exit)}</td><td>${t.qty}</td><td>${num(t.entry_price, 2)}</td><td>${num(t.exit_price, 2)}</td><td class="${sgn(t.points)}">${num(t.points, 1)}</td><td class="${sgn(t.pnl)}">${money(t.pnl, cy)}</td><td>${money(t.cost, cy)}</td><td>${num(t.mfe_points, 0)}</td><td>${num(t.mae_points, 0)}</td></tr>`).join("") + `</tbody>`;
+  $("#pager").innerHTML = `<button class="chip" id="pv" ${page ? "" : "disabled"}>上一頁</button><span>${page + 1} / ${pages}</span><button class="chip" id="nx" ${page < pages - 1 ? "" : "disabled"}>下一頁</button>`;
+  $("#pv").onclick = () => { page--; drawTrades(); }; $("#nx").onclick = () => { page++; drawTrades(); };
+  document.querySelectorAll("#trades th").forEach(th => th.onclick = () => { const k = th.dataset.k; sortD = sortK === k ? -sortD : 1; sortK = k; drawTrades(); });
+  document.querySelectorAll("#trades tbody tr").forEach(tr => tr.onclick = () => {
+    const t = cur.trades[+tr.dataset.i]; sel = +tr.dataset.i; const a = T(t.entry_date), b = T(t.exit_date), m = Math.max(45, (b - a) / 864e5 * 1.5);
+    range = [a - m * 864e5, b + m * 864e5]; drawPx(); drawTrades(); $("#pxBand").scrollIntoView({behavior: "smooth", block: "start"});
+  });
+}
+
+function drawYearly() {
+  const y = Object.entries(cur.yearly), mx = Math.max(...y.map(([, v]) => Math.abs(v)), 1e-9);
+  $("#yearly").innerHTML = y.map(([k, v]) => { const w = Math.abs(v) / mx * 50; return `<div class="yr"><span>${k}</span><div class="t"><i style="left:${v >= 0 ? 50 : 50 - w}%;width:${w}%;background:${v >= 0 ? "var(--up)" : "var(--dn)"}"></i></div><span class="${sgn(v)}" style="text-align:right">${pct(v)}</span></div>`; }).join("");
+}
+function drawWF() {
+  const el = $("#wf"), {W, H} = svgBox(el), w = cur.walk_forward; if (W < 80 || H < 40) return;
+  if (!w.t.length) { el.innerHTML = ""; $("#wfNote").textContent = "資料不足"; return; }
+  const t = w.t.map(T), lo = Math.min(0, ...w.cum), hi = Math.max(0, ...w.cum), x = scaleX(t[0], t.at(-1), 44, W - 10), y = scaleY(lo, hi, 8, H - 22);
+  el.innerHTML = `<svg><line x1="44" x2="${W - 10}" y1="${y(0)}" y2="${y(0)}" stroke="var(--ink)" stroke-width=".8"/><path d="${w.cum.map((v, i) => (i ? "L" : "M") + x(t[i]).toFixed(1) + "," + y(v).toFixed(1)).join("")}" fill="none" stroke="var(--line)" stroke-width="2"/>` +
+    ticks(lo, hi, 3).map(v => `<text x="38" y="${y(v) + 4}" text-anchor="end">${(v * 100).toFixed(0)}%</text>`).join("") + `<text x="44" y="${H - 4}">${w.t[0].slice(0, 4)}</text><text x="${W - 10}" y="${H - 4}" text-anchor="end">${w.t.at(-1).slice(0, 4)}</text></svg>`;
+  $("#wfNote").textContent = `串接後累計 ${pct(w.cum.at(-1), 0)}。這檢驗的是「選參數的方法」，不是單一組參數。`;
+}
+function drawPerm() {
+  const el = $("#perm"), {W, H} = svgBox(el), n = cur.null_sharpes, act = cur.checks.find(c => c.name.startsWith("1")) && cur.metrics["全期"].Sharpe; if (W < 80 || H < 40) return;
+  const lo = Math.min(...n, act) - .1, hi = Math.max(...n, act) + .1, bins = 30, h = Array(bins).fill(0);
+  n.forEach(v => h[Math.min(bins - 1, Math.floor((v - lo) / (hi - lo) * bins))]++);
+  const x = scaleX(lo, hi, 10, W - 10), mh = Math.max(...h), bw = (W - 20) / bins;
+  el.innerHTML = `<svg>${h.map((c, i) => `<rect x="${10 + i * bw + 1}" y="${H - 22 - c / mh * (H - 50)}" width="${bw - 2}" height="${c / mh * (H - 50)}" fill="var(--bench)"/>`).join("")}` +
+    `<line x1="${x(act)}" x2="${x(act)}" y1="16" y2="${H - 22}" stroke="var(--up)" stroke-width="2.5"/><text x="${Math.min(x(act) + 4, W - 70)}" y="14" style="fill:var(--up);font-weight:700">實際 ${num(act)}</text>` +
+    ticks(lo, hi, 4).map(v => `<text x="${x(v)}" y="${H - 4}" text-anchor="middle">${num(v, 1)}</text>`).join("") + `</svg>`;
+  const b = cur.bootstrap;
+  $("#bootNote").textContent = `Bootstrap 95% 區間：Sharpe ${num(b["Sharpe 2.5%"])}～${num(b["Sharpe 97.5%"])}；最大回撤中位 ${pct(b["最大回撤 中位"], 0)}，最差 5% 情境 ${pct(b["最大回撤 5%（最差）"], 0)}。`;
+}
+
+function drawRef() {
+  $("#board").innerHTML = `<thead><tr><th>商品</th><th class="tl">策略家族</th><th>網格</th><th class="tl">樣本內最佳參數</th><th>最佳 Sharpe</th><th>中位 Sharpe</th><th>正 Sharpe 比例</th></tr></thead><tbody>` +
+    R.leaderboard.map(l => `<tr><td>${esc(l.universe)}</td><td class="tl">${FAM[l.family] || esc(l.family)}</td><td>${l.grid}</td><td class="tl">${l.best_params ? esc(Object.entries(l.best_params).map(([a, b]) => a + "=" + b).join(" ")) : "–"}</td><td>${num(l.best_is_sharpe)}</td><td>${num(l.median_is_sharpe)}</td><td>${pct(l.share_positive, 0)}</td></tr>`).join("") + `</tbody>`;
+  $("#factors").innerHTML = `<thead><tr><th>因子</th><th class="tl">公式</th><th>樣本內 IC</th><th>t 值</th><th>樣本外 IC</th><th>t 值</th></tr></thead><tbody>` +
+    R.factors.map(f => `<tr><td>${esc(f.factor)}</td><td class="tl">${esc(f["公式"])}</td><td class="${sgn(f["IS IC"])}">${num(f["IS IC"], 3)}</td><td>${num(f["IS t值"], 1)}</td><td class="${sgn(f["OOS IC"])}">${num(f["OOS IC"], 3)}</td><td>${num(f["OOS t值"], 1)}</td></tr>`).join("") + `</tbody>`;
+  const d = R.data;
+  $("#method").innerHTML = `<p>資料：大台 ${esc(d.TX.from)}～${esc(d.TX.to)}（期交所官方每日行情，日盤＋夜盤 ${d.TX.sessions} 根 session K，主力合約、比例法後復權）；NQ ${esc(d.NQ.from)}～${esc(d.NQ.to)}（Yahoo 連續合約，換月處未復權）。小台、微台追蹤同一指數，價格用大台較長的歷史，成本與每點價值用各自規格。</p>
+  <p>回測：每根 K 的部位只用前一根收盤以前的資訊決定，開盤成交；換月續抱扣兩次單邊成本；成本含手續費、期交稅十萬分之二、滑價。報酬以初始資金計，不複利。</p>
+  <p>研究紀律：${R.n_trials} 組參數全部事先寫定並計入多重檢定；每個家族只用樣本內 Sharpe 選一組（交易 ≥ 30 筆），樣本內 Sharpe ≥ 0.3 才進入驗證；樣本外只看一次，不回頭調參。</p>
+  <p>限制：台指期沒有免費的長期分 K（期交所逐筆只保留 30 天），目前以日 K 與日盤/夜盤為主；自備分 K 可用 futures/data.py 的 load_csv 匯入。</p>
+  <p class="mute">產生時間 ${esc(R.generated_at)}，執行代號 ${esc(R.run_tag)}</p>`;
+}
+
+load().then(r => {
+  R = r;
+  $("#load").hidden = true; ["#app", "#pxBand", "#trBand", "#diagBand", "#refBand"].forEach(s => $(s).hidden = false);
+  const order = [...R.candidates].sort((a, b) => b.passed - a.passed || (b.metrics.OOS.Sharpe ?? 0) - (a.metrics.OOS.Sharpe ?? 0));
+  $("#picker").innerHTML = order.map(c => `<button class="chip" data-id="${esc(c.id)}" aria-pressed="false">${c.universe.startsWith("NQ") ? "NQ" : "台指"}・${FAM[c.family]}<b>${c.passed}/7</b></button>`).join("");
+  document.querySelectorAll("#picker .chip").forEach(b => b.onclick = () => pick(b.dataset.id));
+  document.querySelectorAll("[data-f]").forEach(b => b.onclick = () => { filt = b.dataset.f; page = 0; document.querySelectorAll("[data-f]").forEach(x => x.setAttribute("aria-pressed", x === b)); drawTrades(); });
+  drawRef();
+  const h = location.hash.slice(1), want = order.find(c => h && h === c.family + "-" + (c.universe.startsWith("NQ") ? "nq" : "tx"));
+  pick((want || order[0]).id);
+  const ro = new ResizeObserver(() => { if (cur) { drawEq(); drawDD(); drawPx(); drawWF(); drawPerm(); } }); ro.observe(document.body);
+}).catch(e => { $("#load").textContent = "讀取失敗：" + e.message; });
+}
+</script>

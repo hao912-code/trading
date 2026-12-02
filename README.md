@@ -142,3 +142,29 @@ BINANCE_API_KEY=... BINANCE_API_SECRET=... python main.py signal --execute   # �
 - `lockbox` 模式打開時直接依規則輸出決定：上線試行（10% 或 5% 計畫資金）或不上線（訊號失效／無法變現／換手或回撤超出預期），並記錄規則檔雜湊
 - 實盤分 4 階段（10% → 30% → 60% → 100%，每階段至少 90 天），升級需實盤 Sharpe、實際成本、與紙上交易的追蹤、成交率全部達標
 - 停損：單日 −5% 與自高點回撤 −35.5% 自動平倉停機（門檻由下單模組直接讀規則檔）；回撤 −23.7% 自動警示降級
+
+---
+# 台指期（大台／小台／微台）與 NQ 研究框架（`futures/`）
+
+```
+futures/
+  specs.py       商品規格與成本：每點價值、跳動點、手續費、期交稅（十萬分之二）、滑價、保證金比例
+  data.py        期交所每日行情（各月份、日盤/夜盤；一次查一個月、原始檔快取）、主力合約、比例法後復權、
+                 session K / 日 K、Yahoo NQ（日線 2000 起、60 分 K 近 2 年，自動丟掉未收盤的 K）、自備 CSV 匯入
+  engine.py      回測引擎：部位只用前一根資訊、開盤成交；跳空歸舊部位；換月續抱扣兩次成本；
+                 調整後點數換回實際點數；逐筆交易（反手精確拆帳、MFE/MAE）；績效指標
+  strategies.py  8 個策略家族＋事先宣告的參數網格（均線、通道突破、動量、RSI、布林、夜盤效應、夜盤回補、美股領先）
+  factors.py     15 個因子與時間序列 IC 評估（IS/OOS）
+  validate.py    七大過度擬合驗證（樣本外、Walk-forward、參數高原、成本×2、子期間、隨機對照、Deflated Sharpe）＋ bootstrap
+  research.py    自主研究流程：網格 → 只用 IS 選參數 → 七大驗證 → 正式驗收 → results/futures/report.json、runs.sqlite
+web/index.html   研究結果網頁：資金曲線、進出場點位、交易明細、驗證欄、逐年報酬、walk-forward、隨機對照、因子庫
+```
+
+```bash
+python -m futures research        # 下載/更新資料 → 全部回測 → 驗證 → 報告（約 1 分鐘，首次下載約 4 分鐘）
+python -m pytest tests/test_futures_engine.py
+```
+
+- 資料來源需要網路可連 `www.taifex.com.tw` 與 `query1.finance.yahoo.com`
+- 期交所「盤後」列的交易日期 D 是 D 日日盤**之前**的夜盤（前一日 15:00 → D 日 05:00），已用接縫價差驗證
+- 研究期間：樣本內至 2021-12-31，樣本外 2022-01-01 起；夜盤策略從 2017-05-15（夜盤開始）起算
