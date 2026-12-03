@@ -207,18 +207,34 @@ def yahoo_bars(sym: str = "NQ=F", interval: str = "1d", rng: str | None = None, 
     df = df.dropna(subset=["open", "close"])
     now = pd.Timestamp.now(tz="UTC")
     if interval == "1d":
-        # 丟掉還沒收盤的當日 K 線（CME 每日 17:00 ET 結束）
-        ny_now = now.tz_convert("America/New_York")
-        last_done = ny_now.normalize() if ny_now.hour >= 17 else ny_now.normalize() - pd.Timedelta(days=1)
-        df.index = df.index.tz_convert("America/New_York").tz_localize(None).normalize()
+        tz = res.get("meta", {}).get("exchangeTimezoneName", "America/New_York")
+        df.index = label_daily(df.index, tz)
         df = df[~df.index.duplicated(keep="last")]
-        df = df[df.index <= last_done.tz_localize(None)]
+        df = df[df.index <= last_complete_day(tz, now)]
     else:
         step = pd.Timedelta(interval.replace("m", "min").replace("h", "h"))
         df = df[df.index + step <= now]                                   # 丟掉還沒走完的那根
     df["raw_close"] = df["close"]
     df.to_pickle(path)
     return df
+
+
+# 各交易所日線「收完」的當地時間（之後當日 K 線才算完整）；沒列出的（例如 24 小時外匯）當日一律不算完整
+CLOSE_HOUR = {"America/New_York": 17, "America/Chicago": 16, "Asia/Taipei": 14}
+
+
+def label_daily(ts_utc: pd.DatetimeIndex, tz: str) -> pd.DatetimeIndex:
+    """日線日期一律用「交易所當地日期」。
+    不可統一換成美東：台股 D 日 09:00 開盤 = UTC 01:00 = 美東 D−1 日 → 會被標早一天，
+    造成「以為用前一天收盤、其實用到當天收盤」的前視偏差（tests/test_futures_data.py 會檢查）。"""
+    return ts_utc.tz_convert(tz).tz_localize(None).normalize()
+
+
+def last_complete_day(tz: str, now: pd.Timestamp) -> pd.Timestamp:
+    local = now.tz_convert(tz)
+    h = CLOSE_HOUR.get(tz)
+    done_today = h is not None and local.hour >= h
+    return (local.normalize() if done_today else local.normalize() - pd.Timedelta(days=1)).tz_localize(None)
 
 
 # =====================================================================

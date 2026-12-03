@@ -59,6 +59,18 @@
   "grid_size": 12,
   "universe": "TX→TMF"
  },
+ "TX→TMF|chip_composite|52f476441d54": {
+  "family": "chip_composite",
+  "first_run": "2026-12-03",
+  "grid_size": 4,
+  "universe": "TX→TMF"
+ },
+ "TX→TMF|chip_ridge|d00cbf22a2ac": {
+  "family": "chip_ridge",
+  "first_run": "2026-12-03",
+  "grid_size": 8,
+  "universe": "TX→TMF"
+ },
  "TX→TMF|donchian|a9d5261267e9": {
   "family": "donchian",
   "first_run": "2026-12-02",

@@ -132,7 +132,16 @@ def us_and_fx() -> pd.DataFrame:
     out = {}
     for sym, name in (("TSM", "tsm"), ("2330.TW", "tw2330"), ("^SOX", "sox"), ("TWD=X", "usdtwd")):
         out[name] = yahoo_bars(sym, "1d")["close"]
-    return pd.DataFrame(out)
+    df = pd.DataFrame(out)
+    # Yahoo 的 TWD=X 有壞點（例如單日 −1500%）。匯率不可能單日變動 5% 以上 →
+    # 偏離「前後 5 日中位數」超過 5% 的視為壞點，改用前一個有效值（中位數本身不受單一壞點影響）
+    fx = df["usdtwd"]
+    med = fx.rolling(5, center=True, min_periods=3).median()
+    bad = (fx / med - 1).abs() > 0.05
+    if bad.any():
+        log.info("USD/TWD：剔除 %d 個壞點", int(bad.sum()))
+        df["usdtwd"] = fx.mask(bad).ffill()
+    return df
 
 
 def chip_factors(trade_dates: pd.DatetimeIndex, use_institutional: bool = False) -> pd.DataFrame:
