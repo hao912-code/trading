@@ -179,3 +179,76 @@ INTRADAY_GRIDS_60M = {
     "orb": [dict(n=n, side=s) for n in (1, 2, 3) for s in ("ls", "long")],
     "open_drive": [dict(n=n, min_move=m) for n in (1, 2, 3) for m in (0.0, 0.002)],
 }
+
+
+# ---------------------------------------------------------------- 籌碼多因子（session K，只在日盤持倉）
+# chipf：以台指交易日 D 為索引的因子表，第 D 列只含 D 日日盤開盤前已知的資訊（見 futures/chips.py）
+CHIP_PRIOR = {"lt10_inst_net": 1, "lt10_inst_chg5": 1, "pc_oi": 1, "sox_ret": 1, "tsm_ret": 1, "twd_ret": 1}
+CHIP_FEATURES = ["lt10_net", "lt10_net_chg5", "lt10_inst_net", "lt10_inst_chg5", "lt5_near_net", "pc_oi", "pc_oi_chg5",
+                 "pc_vol", "pc_vol_z20", "adr_premium", "sox_ret", "tsm_ret", "twd_ret"]
+
+
+def _zscore_past(x: pd.DataFrame, win: int) -> pd.DataFrame:
+    """只用到當列為止的資料做標準化（當列本身已是開盤前已知的資訊）。"""
+    m = x.rolling(win, min_periods=max(20, win // 3)).mean()
+    s = x.rolling(win, min_periods=max(20, win // 3)).std()
+    return ((x - m) / s).clip(-4, 4)
+
+
+def _to_day_rows(b: pd.DataFrame, by_date: pd.Series) -> pd.Series:
+    """把「每個交易日一個值」放到該日的日盤那一根；夜盤一律 0。"""
+    v = pd.to_datetime(b["date"]).map(by_date).astype(float).fillna(0.0)
+    return pd.Series(np.where(b["session"] == "day", v, 0.0), index=b.index)
+
+
+def _day_session_returns(b: pd.DataFrame) -> pd.Series:
+    d = b[b["session"] == "day"]
+    return pd.Series((d["close"] / d["open"] - 1).values, index=pd.to_datetime(d["date"]).values)
+
+
+def chip_composite(b, chipf, side="ls", z=250):
+    """H3：事先決定方向的籌碼因子等權合成；合成值 > 0 做多、< 0 做空（只做多版則不做空），只在日盤。"""
+    cols = [c for c in CHIP_PRIOR if c in chipf]
+    zf = _zscore_past(chipf[cols], z) * pd.Series(CHIP_PRIOR)[cols]
+    comp = zf.mean(axis=1, skipna=True)
+    u = np.sign(comp).fillna(0.0)
+    if side == "long":
+        u = u.clip(lower=0)
+    return _to_day_rows(b, u)
+
+
+def chip_ridge(b, chipf, train_years=4, alpha=100.0, side="ls", retrain=21):
+    """H4：walk-forward Ridge 預測日盤報酬。第 D 日的模型只用 D 之前已實現的日盤報酬訓練。"""
+    from sklearn.linear_model import Ridge
+    y_all = _day_session_returns(b)
+    dates = pd.DatetimeIndex(sorted(set(pd.to_datetime(b["date"]))))
+    feats = chipf.reindex(dates)[[c for c in CHIP_FEATURES if c in chipf]].copy()
+    night = b[b["session"] == "night"]
+    feats["night_ret"] = pd.Series((night["close"] / night["open"] - 1).values,
+                                   index=pd.to_datetime(night["date"]).values).reindex(dates)      # D 日夜盤在日盤前收盤
+    dclose = b[b["session"] == "day"].set_index(pd.to_datetime(b.loc[b["session"] == "day", "date"]))["close"]
+    feats["mom_20"] = (dclose / dclose.shift(20) - 1).shift(1).reindex(dates)                      # 用到 D−1 收盤
+    X = _zscore_past(feats, 250).fillna(0.0)
+    y = y_all.reindex(dates)
+    pred = pd.Series(np.nan, index=dates)
+    win = pd.Timedelta(days=int(365 * train_years))
+    model, last_fit = None, None
+    for i, d in enumerate(dates):
+        if model is None or (last_fit is not None and i - last_fit >= retrain):
+            tr = (dates < d) & (dates >= d - win) & y.notna().values
+            if tr.sum() >= 120:
+                model = Ridge(alpha=alpha).fit(X.values[tr], y.values[tr])
+                last_fit = i
+        if model is not None:
+            pred.iloc[i] = model.predict(X.values[i:i + 1])[0]
+    u = np.sign(pred).fillna(0.0)
+    if side == "long":
+        u = u.clip(lower=0)
+    return _to_day_rows(b, u)
+
+
+STRATEGIES["chip_composite"] = ("session", chip_composite)
+STRATEGIES["chip_ridge"] = ("session", chip_ridge)
+PARAM_GRIDS["chip_composite"] = [dict(side=s, z=z) for s in ("ls", "long") for z in (120, 250)]
+PARAM_GRIDS["chip_ridge"] = [dict(train_years=t, alpha=a, side=s) for t in (2, 4) for a in (10.0, 100.0) for s in ("ls", "long")]
+NEEDS = {"nq_lead": "nq", "chip_composite": "chips", "chip_ridge": "chips"}       # 需要額外資料的家族

@@ -66,3 +66,23 @@ def evaluate(f: pd.DataFrame, b: pd.DataFrame, split: str) -> pd.DataFrame:
                 row[f"{tag} 五分位價差(年化)"] = (spread.iloc[-1] - spread.iloc[0]) * 252
         rows[k] = row
     return pd.DataFrame(rows).T
+
+
+def evaluate_chips(chipf: pd.DataFrame, sb: pd.DataFrame, split: str, formulas: dict) -> pd.DataFrame:
+    """籌碼因子第 D 列 = D 日日盤開盤前已知 → 對照 D 日日盤報酬（開盤→收盤）。"""
+    day = sb[sb["session"] == "day"]
+    y = pd.Series((day["close"] / day["open"] - 1).values, index=pd.to_datetime(day["date"]).values)
+    sp = pd.Timestamp(split)
+    rows = {}
+    for k in chipf.columns:
+        x = pd.DataFrame({"f": chipf[k], "y": y}).dropna()
+        row = {"公式": formulas.get(k, ""), "樣本數": len(x), "起始": str(x.index.min().date()) if len(x) else ""}
+        for tag, m in (("IS", x.index < sp), ("OOS", x.index >= sp)):
+            s = x[m]
+            if len(s) < 50:
+                continue
+            ic = s["f"].rank().corr(s["y"].rank())
+            row[f"{tag} IC"] = ic
+            row[f"{tag} t值"] = ic * np.sqrt(max(len(s) - 2, 1)) / np.sqrt(max(1 - ic ** 2, 1e-9))
+        rows[k] = row
+    return pd.DataFrame(rows).T

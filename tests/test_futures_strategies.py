@@ -6,7 +6,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from futures.strategies import STRATEGIES, PARAM_GRIDS, INTRADAY, INTRADAY_GRIDS
+from futures.strategies import STRATEGIES, PARAM_GRIDS, INTRADAY, INTRADAY_GRIDS, NEEDS, CHIP_FEATURES
 
 
 def _daily(n=900, seed=0):
@@ -51,6 +51,20 @@ def _perturb(b, T, seed=9):
     return x
 
 
+def _chips(dates, seed=11):
+    rng = np.random.default_rng(seed)
+    idx = pd.DatetimeIndex(sorted(set(pd.to_datetime(dates))))
+    return pd.DataFrame(rng.normal(0, 1, (len(idx), len(CHIP_FEATURES))), index=idx, columns=CHIP_FEATURES)
+
+
+def _perturb_chips(c, cut_date, seed=12):
+    rng = np.random.default_rng(seed)
+    x = c.copy()
+    m = x.index >= cut_date
+    x.loc[m] = rng.normal(0, 3, (int(m.sum()), x.shape[1]))
+    return x
+
+
 def _nq():
     n = _daily(3000, 5)
     n.index = pd.bdate_range("2016-01-01", periods=3000)
@@ -65,9 +79,19 @@ CASES = [(f, kind, PARAM_GRIDS[f]) for f, (kind, _) in STRATEGIES.items()] + \
 def test_no_lookahead(family, kind, grid):
     b = {"daily": _daily, "session": _sessions, "intraday": _intraday}[kind]()
     fn = INTRADAY[family] if kind == "intraday" else STRATEGIES[family][1]
-    extra = (_nq(),) if family == "nq_lead" else ()
+    need = NEEDS.get(family)
     for prm in grid[:: max(1, len(grid) // 4)]:                   # 每個家族抽幾組參數
         for T in (len(b) // 3, len(b) // 2, 2 * len(b) // 3):
+            if need == "chips":
+                # 籌碼表第 D 列是「D 日日盤開盤前已知」→ 第 T 根所屬交易日（含）之後的籌碼也一起打亂
+                cut = pd.Timestamp(b["date"].iloc[T])
+                c0 = _chips(b["date"])
+                a, z = fn(b, c0, **prm), fn(_perturb(b, T), _perturb_chips(c0, cut), **prm)
+                # 第 T 根若是日盤，它所屬交易日的籌碼（開盤前已知）被打亂後本來就可能改變 → 只比較到 T 之前
+                pd.testing.assert_series_equal(a.iloc[:T].fillna(0), z.iloc[:T].fillna(0), check_names=False,
+                                               obj=f"{family} {prm} 在第 {T} 根以前被未來數據影響")
+                continue
+            extra = (_nq(),) if need == "nq" else ()
             a = fn(b, *extra, **prm)
             z = fn(_perturb(b, T), *extra, **prm)
             pd.testing.assert_series_equal(a.iloc[:T + 1].fillna(0), z.iloc[:T + 1].fillna(0), check_names=False,

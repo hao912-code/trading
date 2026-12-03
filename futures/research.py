@@ -19,7 +19,7 @@ import pandas as pd
 from . import engine, factors, validate
 from .data import session_bars, daily_bars, yahoo_bars
 from .specs import SPECS
-from .strategies import STRATEGIES, PARAM_GRIDS, INTRADAY, INTRADAY_GRIDS, INTRADAY_GRIDS_60M
+from .strategies import STRATEGIES, PARAM_GRIDS, INTRADAY, INTRADAY_GRIDS, INTRADAY_GRIDS_60M, NEEDS
 from . import intraday as intra
 import hashlib
 
@@ -47,6 +47,8 @@ DESCRIPTIONS = {
     "nq_lead": "美股領先：日盤方向跟隨美國前一交易日 NQ 漲跌",
     "orb": "開盤區間突破：時段前 n 根的高低點被突破就順勢進場，收盤前平倉",
     "open_drive": "開盤動能延續：時段前 n 根的漲跌方向決定剩餘時間的方向，收盤前平倉",
+    "chip_composite": "籌碼等權合成：大額法人淨部位、P/C 比、費半、TSM、台幣，事先定方向等權平均，只在日盤持倉",
+    "chip_ridge": "籌碼 Ridge 合成：同一組籌碼與美股因子＋夜盤報酬、動量，walk-forward 擬合權重，只在日盤持倉",
 }
 
 
@@ -65,7 +67,9 @@ def load_universe(name: str) -> dict:
         db["date"] = db.index
         db["raw_open"] = sb.groupby("date")["raw_open"].first().reindex(db.index).values
         nq = yahoo_bars("NQ=F", "1d")
-        return {"daily": db, "session": sb, "nq": nq}
+        from .chips import chip_factors
+        chipf = chip_factors(pd.DatetimeIndex(sb["date"].unique()))
+        return {"daily": db, "session": sb, "nq": nq, "chips": chipf}
     nq = yahoo_bars("NQ=F", "1d").copy()
     nq = nq[nq.index >= "2001-01-01"]
     nq["date"] = nq.index
@@ -88,14 +92,15 @@ def _signal(family: str, bars: pd.DataFrame, params: dict, data: dict) -> pd.Ser
     if family in INTRADAY:
         return INTRADAY[family](bars, **params)
     fn = STRATEGIES[family][1]
-    return fn(bars, data["nq"], **params) if family == "nq_lead" else fn(bars, **params)
+    need = NEEDS.get(family)
+    return fn(bars, data[need], **params) if need else fn(bars, **params)
 
 
 def _families(uni: str):
     price_src, _, _, kinds = UNIVERSES[uni]
     out = []
     for fam, (kind, _) in STRATEGIES.items():
-        if kind in kinds and not (fam == "nq_lead" and price_src != "TX"):
+        if kind in kinds and not (NEEDS.get(fam) and price_src != "TX"):
             out.append((fam, kind, PARAM_GRIDS[fam]))
     if "intraday" in kinds:
         grids = INTRADAY_GRIDS_60M if price_src == "NQ60m" else INTRADAY_GRIDS
@@ -229,6 +234,9 @@ def run(n_perm: int = 500):
         log.info("  驗證 %s %-16s %s → %d/7", uni, fam, best["params"], passed)
         reports.append(_candidate_report(uni, fam, best, res, checks, extra, spec, cap, datas[uni], price_src_map[uni]))
 
+    from .chips import FORMULAS as CHIP_FORMULAS, chip_factors
+    chip_all = chip_factors(pd.DatetimeIndex(datas["TX→TMF"]["session"]["date"].unique()), use_institutional=True)
+    chip_fac = factors.evaluate_chips(chip_all, datas["TX→TMF"]["session"], SPLIT, CHIP_FORMULAS)
     fac = factors.evaluate(factors.compute(datas["TX→TMF"]["daily"], datas["TX→TMF"]["nq"]), datas["TX→TMF"]["daily"], SPLIT)
     out = {
         "generated_at": datetime.now(timezone.utc).isoformat(timespec="seconds"), "run_tag": run_tag, "split": SPLIT,
@@ -245,6 +253,7 @@ def run(n_perm: int = 500):
         "universes": {u: {"price": v[0], "instrument": v[1], "capital": v[2]} for u, v in UNIVERSES.items()},
         "leaderboard": leaderboard,
         "factors": fac.reset_index().rename(columns={"index": "factor"}).replace({np.nan: None}).to_dict("records"),
+        "chip_factors": chip_fac.reset_index().rename(columns={"index": "factor"}).replace({np.nan: None}).to_dict("records"),
         "candidates": reports, "descriptions": DESCRIPTIONS,
     }
     path = os.path.join(OUT, "report.json")
