@@ -232,19 +232,39 @@ def chip_ridge(b, chipf, train_years=4, alpha=100.0, side="ls", retrain=21):
     y = y_all.reindex(dates)
     pred = pd.Series(np.nan, index=dates)
     win = pd.Timedelta(days=int(365 * train_years))
-    model, last_fit = None, None
+    model, last_fit, coefs = None, None, {}
     for i, d in enumerate(dates):
         if model is None or (last_fit is not None and i - last_fit >= retrain):
             tr = (dates < d) & (dates >= d - win) & y.notna().values
             if tr.sum() >= 120:
                 model = Ridge(alpha=alpha).fit(X.values[tr], y.values[tr])
                 last_fit = i
+                coefs[d] = pd.Series(model.coef_, index=X.columns)          # 診斷：記錄每次訓練的權重
         if model is not None:
             pred.iloc[i] = model.predict(X.values[i:i + 1])[0]
     u = np.sign(pred).fillna(0.0)
     if side == "long":
         u = u.clip(lower=0)
-    return _to_day_rows(b, u)
+    out = _to_day_rows(b, u)
+    out.attrs["coefs"] = pd.DataFrame(coefs).T                              # 每次重新訓練的權重（列 = 訓練日）
+    return out
+
+
+def weight_diagnostics(coefs: pd.DataFrame) -> dict:
+    """權重是否被少數因子主導：各因子平均 |權重| 佔比、最大單一佔比的分布、方向穩定度（與多數方向一致的比例）。"""
+    if coefs is None or coefs.empty:
+        return {}
+    share = coefs.abs().div(coefs.abs().sum(axis=1), axis=0)
+    sign_major = np.sign(coefs.mean())
+    stab = (np.sign(coefs) == sign_major).mean()
+    return {
+        "n_fits": int(len(coefs)),
+        "max_share_median": float(share.max(axis=1).median()), "max_share_p90": float(share.max(axis=1).quantile(0.9)),
+        "by_factor": [{"factor": k, "avg_share": float(share[k].mean()), "avg_weight": float(coefs[k].mean()),
+                       "sign_stability": float(stab[k]), "latest": float(coefs[k].iloc[-1])}
+                      for k in share.mean().sort_values(ascending=False).index],
+        "equal_share": 1.0 / coefs.shape[1],
+    }
 
 
 STRATEGIES["chip_composite"] = ("session", chip_composite)

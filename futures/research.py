@@ -142,6 +142,7 @@ def run_grid(uni: str, data: dict, db: sqlite3.Connection, run_tag: str) -> pd.D
         bars = _bars_for(fam, kind, data)
         for prm in grid:
             units = _signal(fam, bars, prm, data)
+            coefs = units.attrs.get("coefs")
             pos = engine.size_contracts(units, bars, spec, cap)
             res = engine.run(bars, pos, spec, cap)
             m_is, m_oos = engine.metrics(res, end=pd.Timestamp(split) - pd.Timedelta(days=1)), engine.metrics(res, start=split)
@@ -150,7 +151,7 @@ def run_grid(uni: str, data: dict, db: sqlite3.Connection, run_tag: str) -> pd.D
             rows.append({"universe": uni, "family": fam, "kind": kind, "params": prm, "key": str(sorted(prm.items())),
                          "is_sharpe": m_is.get("Sharpe", np.nan), "is_trades": m_is.get("交易數", 0),
                          "daily_sr_is": r_is.mean() / r_is.std() if r_is.std() > 0 else np.nan,
-                         "m_is": m_is, "m_oos": m_oos, "ret": r, "pos": pos, "bars": bars, "res": res})
+                         "m_is": m_is, "m_oos": m_oos, "ret": r, "pos": pos, "bars": bars, "res": res, "coefs": coefs})
             db.execute("INSERT INTO runs VALUES (?,?,?,?,?,?,?,?)",
                        (run_tag, datetime.now(timezone.utc).isoformat(timespec="seconds"), uni, fam,
                         json.dumps(prm), json.dumps(m_is, default=float), json.dumps(m_oos, default=float), spec_name))
@@ -301,4 +302,5 @@ def _candidate_report(uni, fam, best, res, checks, extra, spec, cap, data, price
         "walk_forward": {"t": [x.strftime("%Y-%m-%d") for x in wf.index], "cum": [round(float(x), 5) for x in wf.cumsum().values]},
         "null_sharpes": [round(float(x), 3) for x in extra["null_sharpes"] if np.isfinite(x)],
         "bootstrap": extra["bootstrap"],
+        "weights": __import__("futures.strategies", fromlist=["weight_diagnostics"]).weight_diagnostics(best.get("coefs")),
     }

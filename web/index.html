@@ -82,6 +82,7 @@ details summary{cursor:pointer;font-weight:700;margin:6px 0}
         <h2>七大過度擬合驗證</h2>
         <ul class="checks" id="checks"></ul>
         <p class="small mute" id="params" style="margin-top:10px"></p>
+        <div id="weights"></div>
       </section>
     </div>
   </div>
@@ -166,6 +167,12 @@ function render() {
     k.map(([l, v]) => `<div class="kpi"><div class="v">${esc(v)}</div><div class="l">${l}</div></div>`).join("");
   $("#checks").innerHTML = c.explore ? `<li><span class="mark no">–</span><div><div class="n">樣本不足，未做驗證</div><div>需要至少 ${R.min_years_for_acceptance} 年數據才做七大驗證；目前 ${num(c.explore.years, 2)} 年。分 K 每天自動累積中，或匯入券商的歷史分 K。</div><div class="r">探索結果只用來決定值不值得繼續收集數據，不能拿來交易</div></div></li>` : c.checks.map(x => `<li><span class="mark ${x.passed ? "ok" : "no"}">${x.passed ? "✓" : "✗"}</span><div><div class="n">${esc(x.name)}</div><div>${esc(x.value)}</div><div class="r">${esc(x.rule)}</div></div></li>`).join("");
   $("#params").textContent = "參數：" + Object.entries(c.params).map(([a, b]) => `${a}=${b}`).join("、") + `（從 ${R.leaderboard.find(l => l.universe === c.universe && l.family === c.family)?.grid ?? "?"} 組中只用樣本內選出）`;
+  const wd = c.weights || {};
+  $("#weights").innerHTML = wd.n_fits ? `<h3 style="margin-top:14px">因子權重（${wd.n_fits} 次重新訓練）</h3>
+    <p class="small mute">最大單一因子權重佔比：中位 ${pct(wd.max_share_median, 0)}、最高 10% 的時候 ${pct(wd.max_share_p90, 0)}（完全平均時每個 ${pct(wd.equal_share, 0)}）</p>
+    <div class="scroll"><table><thead><tr><th>因子</th><th>平均佔比</th><th>方向穩定</th><th>最新權重</th></tr></thead><tbody>` +
+    wd.by_factor.map(f => `<tr><td>${esc(f.factor)}</td><td>${pct(f.avg_share, 0)}</td><td>${pct(f.sign_stability, 0)}</td><td class="${sgn(f.latest)}">${num(f.latest * 1e4, 1)}</td></tr>`).join("") +
+    `</tbody></table></div><p class="small mute">最新權重單位：每 1 個標準差的因子對日盤報酬的影響（基點）。方向穩定＝各次訓練與多數方向一致的比例。</p>` : "";
   const fin = c.equity.cum.at(-1), b = c.equity.bench.at(-1);
   $("#eqTitle").textContent = `資金曲線：累計 ${pct(fin, 0)}，買進持有 ${pct(b, 0)}`;
   $("#trTitle").textContent = `交易明細（${c.trades.length} 筆）`;
