@@ -65,6 +65,12 @@
   "grid_size": 4,
   "universe": "TX→TMF"
  },
+ "TX→TMF|chip_is_select|d5dcf2fbfa83": {
+  "family": "chip_is_select",
+  "first_run": "2026-12-04",
+  "grid_size": 8,
+  "universe": "TX→TMF"
+ },
  "TX→TMF|chip_ridge|d00cbf22a2ac": {
   "family": "chip_ridge",
   "first_run": "2026-12-03",

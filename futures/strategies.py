@@ -267,8 +267,25 @@ def weight_diagnostics(coefs: pd.DataFrame) -> dict:
     }
 
 
+# H5：方向與因子由樣本內 IC（|t| ≥ 2）機械化決定，2026-12-04 事先登記（見 research_log.md）；不得依樣本外修改
+CHIP_IS_SELECT = {"lt10_net": 1, "lt10_net_chg5": 1, "lt10_inst_net": 1, "lt10_inst_chg5": 1, "sox_ret": -1}
+
+
+def chip_is_select(b, chipf, side="ls", z=250, k=0.0):
+    """H5：樣本內篩選出的籌碼因子等權合成；|合成值| > k 才進場，只在日盤。"""
+    cols = [c for c in CHIP_IS_SELECT if c in chipf]
+    zf = _zscore_past(chipf[cols], z) * pd.Series(CHIP_IS_SELECT)[cols]
+    comp = zf.mean(axis=1, skipna=True)
+    u = (np.sign(comp) * (comp.abs() > k)).fillna(0.0)
+    if side == "long":
+        u = u.clip(lower=0)
+    return _to_day_rows(b, u)
+
+
 STRATEGIES["chip_composite"] = ("session", chip_composite)
 STRATEGIES["chip_ridge"] = ("session", chip_ridge)
 PARAM_GRIDS["chip_composite"] = [dict(side=s, z=z) for s in ("ls", "long") for z in (120, 250)]
 PARAM_GRIDS["chip_ridge"] = [dict(train_years=t, alpha=a, side=s) for t in (2, 4) for a in (10.0, 100.0) for s in ("ls", "long")]
-NEEDS = {"nq_lead": "nq", "chip_composite": "chips", "chip_ridge": "chips"}       # 需要額外資料的家族
+STRATEGIES["chip_is_select"] = ("session", chip_is_select)
+PARAM_GRIDS["chip_is_select"] = [dict(side=s, z=z, k=k) for s in ("ls", "long") for z in (120, 250) for k in (0.0, 0.5)]
+NEEDS = {"nq_lead": "nq", "chip_composite": "chips", "chip_ridge": "chips", "chip_is_select": "chips"}       # 需要額外資料的家族
