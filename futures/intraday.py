@@ -126,3 +126,57 @@ def load_nq_intraday(iv: str = "60m", root: str = ROOT) -> pd.DataFrame:
     df["date"] = (ny + pd.Timedelta(hours=6)).tz_localize(None).normalize()
     df["raw_close"], df["raw_open"], df["roll"] = df["close"], df["open"], False
     return df
+
+
+# =====================================================================
+# 券商分 K（tools/masterlink_kbars.py 匯出的 CSV，放在 marketdata/broker/）
+# =====================================================================
+def assign_sessions(df: pd.DataFrame, trading_days: pd.DatetimeIndex) -> pd.DataFrame:
+    """依台北時間標記 session 與期交所交易日：
+      08:45–13:44 日盤 → 當天；15:00 之後夜盤 → 下一個交易日；00:00–05:00 夜盤 → 當天（或之後第一個交易日）。
+    用期交所實際交易日曆判斷「下一個交易日」，避開假日。"""
+    td = pd.DatetimeIndex(sorted(trading_days))
+    t = df.index
+    hm = t.hour * 100 + t.minute
+    day = (hm >= 845) & (hm < 1345)
+    cal = t.normalize()
+    # 夜盤前半段（15:00 後）屬於「嚴格晚於當天」的第一個交易日；其餘屬於「當天或之後」的第一個交易日
+    after_15 = hm >= 1500
+    i = np.where(after_15, td.searchsorted(cal, side="right"), td.searchsorted(cal, side="left"))
+    ok = i < len(td)
+    out = df[ok].copy()
+    out["session"] = np.where(day[ok], "day", "night")
+    out["trade_date"] = td[i[ok]].strftime("%Y-%m-%d")
+    return out
+
+
+def load_broker_1m(prod: str = "TX", root: str = ROOT, trading_days: pd.DatetimeIndex | None = None) -> pd.DataFrame:
+    """讀 marketdata/broker/{prod}*.csv（可多個檔，例如分段下載），去重後標記 session 與交易日。"""
+    files = sorted(glob.glob(os.path.join(root, "broker", f"{prod}*.csv")))
+    if not files:
+        return pd.DataFrame()
+    df = pd.concat([pd.read_csv(f) for f in files])
+    df.index = pd.to_datetime(df["datetime"])
+    df = df[["open", "high", "low", "close", "volume"]].astype(float)
+    df = df[~df.index.duplicated(keep="last")].sort_index()
+    if trading_days is None:
+        from .data import daily_bars
+        trading_days = daily_bars("TX").index
+    df = assign_sessions(df, trading_days)
+    df["expiry"] = "broker"
+    return df
+
+
+def load_combined_1m(prod: str = "TX", root: str = ROOT) -> pd.DataFrame:
+    """券商分 K（長歷史）＋ 期交所逐筆轉的 1 分 K（近期、官方）；同一分鐘兩邊都有時以期交所為準。"""
+    tx = load_taifex_1m(prod, root)
+    br = load_broker_1m(prod, root)
+    if br.empty:
+        return tx
+    cols = ["open", "high", "low", "close", "volume", "session", "trade_date", "expiry"]
+    both = pd.concat([br[cols], tx[cols] if len(tx) else br[cols].iloc[:0]])
+    both = both[~both.index.duplicated(keep="last")].sort_index()          # 後者（期交所）優先
+    both["raw_close"], both["raw_open"] = both["close"], both["open"]
+    both["date"] = pd.to_datetime(both["trade_date"])
+    both["roll"] = both["expiry"].ne(both["expiry"].shift(1)) & both["expiry"].shift(1).notna() & (both["expiry"] != "broker")
+    return both

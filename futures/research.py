@@ -57,7 +57,7 @@ DESCRIPTIONS = {
 def load_universe(name: str) -> dict:
     src = UNIVERSES[name][0]
     if src == "TX1m":
-        b = intra.load_taifex_1m("TX").reset_index(drop=True)
+        b = intra.load_combined_1m("TX").reset_index(drop=True)          # 券商長歷史＋期交所近期
         return {"intraday": b, "nq": None}
     if src == "NQ60m":
         b = intra.load_nq_intraday("60m").reset_index(drop=True)

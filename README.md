@@ -181,3 +181,8 @@ python -m pytest tests/test_futures_engine.py
 - `futures/trials_ledger.json`：累計試驗紀錄，多重檢定的 N 只增不減
 - 分 K 滿 3 年前只做探索、不驗收；達到 7/7 的策略只代表「值得前瞻驗證」，不代表可以交易
 - 研究網頁：https://claude.ai/artifact/AQCxPRPd8S8E4YZ7LxwxR6
+
+## 券商歷史分 K（元富／台新 API）
+- `tools/masterlink_kbars.py`：在你自己的 **Windows** 電腦執行，用 `tech_analysis_api_v2` 回補歷史 1/3/5 分 K（訂閱 SMA，取回補結果附帶的 K 線），帳密以隱藏輸入、不存檔
+- 匯出的 CSV 放到 `marketdata/broker/`；`futures/intraday.py` 的 `load_broker_1m` 依期交所交易日曆標記日盤／夜盤與交易日（15:00 後的夜盤屬下一個交易日）
+- 研究流程自動合併券商長歷史與期交所近期 1 分 K；滿 3 年即進入正式驗收
