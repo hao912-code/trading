@@ -10,5 +10,17 @@
     "found_by": "tests/test_no_lookahead.py：test_spike_filter_does_not_use_next_day、test_gap_fill_does_not_use_future_availability",
     "decided_without_lockbox_data": true,
     "impact_measured_on_pre_lockbox_data": "真實數據中尖刺過濾從未觸發；缺口補值影響 6 個幣共 18 天（2021、2023）。登記流程在鎖箱前期間：幣池完全相同，目標權重最大差 0.41%（最佳化器的持倉路徑差異），整段淨 Sharpe 1.0384 → 1.0382"
+  },
+  {
+    "date": "2026-12-05",
+    "title": "Binance 歷史數據跨月時日檔未補（紙上交易停在 10/31）",
+    "code_hash": "3dc2240ac8d5a5ef",
+    "changes": [
+      "月檔延遲發布時（12 月初最新月檔仍是 10 月），舊條件『最新月檔在最近 2 個月內』不成立，11、12 月的日檔整段沒補；改為最近 3 個月內都補（daily_fill_months）",
+      "整合數據快取若落後超過 3 天，一律重建，避免沿用過期快取"
+    ],
+    "found_by": "每日健康檢查：數據新鮮度失敗（落後 34 天），2026-12-03 起連續失敗並寄信通知",
+    "decided_without_lockbox_data": true,
+    "impact_measured_on_pre_lockbox_data": "只影響『最新月檔之後』的近期月份；鎖箱前的歷史月份一律使用月檔，回測結果不變。鎖箱期 12/1 之後的數據原本缺漏，修正後補上（紀錄只追加，不覆寫既有紀錄）"
   }
 ]

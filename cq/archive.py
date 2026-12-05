@@ -29,6 +29,20 @@ KCOLS = ["open_time", "open", "high", "low", "close", "volume", "close_time",
          "quote_volume", "trades", "tb_base", "tb_quote", "ignore"]
 
 
+def daily_fill_months(last_m, cur: pd.Timestamp, end: pd.Timestamp) -> list[pd.Timestamp]:
+    """月檔之後需要用日檔補的月份。
+    Binance 的上個月月檔要到月初幾天後才發布：12 月初最新月檔可能還是 10 月 → 11 月與 12 月都要用日檔補。
+    （舊版只在「最新月檔在最近 2 個月內」才補，一跨月就整段沒補，2026-12 紙上交易因此停在 10/31。）
+    最新月檔超過 3 個月前的幣視為已下架，不補（避免對每個下架幣逐月查詢）。"""
+    if last_m is None or last_m < cur - pd.offsets.MonthBegin(3) or end < cur - pd.Timedelta(days=40):
+        return []
+    out, m0 = [], last_m + pd.offsets.MonthBegin(1)
+    while m0 <= min(end, cur):
+        out.append(m0)
+        m0 += pd.offsets.MonthBegin(1)
+    return out
+
+
 class ArchiveClient:
     def __init__(self, cfg: Config):
         self.cfg = cfg
@@ -132,17 +146,15 @@ class ArchiveClient:
         months = {k: pd.Timestamp(k[-11:-4] + "-01") for k in keys}
         keys = [k for k, m in months.items() if start - pd.offsets.MonthBegin(1) <= m <= end]
         frames = [self.fetch_zip_csv(k) for k in keys]
-        # 月檔最後一個月之後的天數（當月）：用日檔補
+        # 月檔最後一個月之後的天數：用日檔補（可能不只當月，見 daily_fill_months）
         last_m = max(months.values()) if months else None
         cur = pd.Timestamp.utcnow().tz_localize(None).normalize()
-        if last_m is not None and last_m >= cur - pd.offsets.MonthBegin(2) and end >= cur - pd.Timedelta(days=40):
-            m0 = last_m + pd.offsets.MonthBegin(1)
-            while m0 <= min(end, cur):
+        for m0 in daily_fill_months(last_m, cur, end):
+            if True:
                 pre = f"data/spot/daily/klines/{sym}/1d/{sym}-1d-{m0:%Y-%m}"
                 for k in self.list_prefix(pre):
                     if k.endswith(".zip"):
                         frames.append(self.fetch_zip_csv(k, immutable=True))
-                m0 += pd.offsets.MonthBegin(1)
         frames = [f for f in frames if f is not None and len(f)]
         if not frames:
             return pd.DataFrame()
@@ -210,8 +222,12 @@ def load_binance_archive(cfg: Config, exclude: set, bad_suffix: tuple) -> dict:
 
     pcache = os.path.join(cfg.cache_dir, f"archive_panel_{cfg.quote}_{start:%Y%m%d}.pkl")
     if os.path.exists(pcache) and time.time() - os.path.getmtime(pcache) < 12 * 3600:
-        log.info("archive: load panel cache %s", pcache)
-        return pd.read_pickle(pcache)
+        cached = pd.read_pickle(pcache)
+        lag = (pd.Timestamp.utcnow().tz_localize(None).normalize() - cached["close"].index.max()).days
+        if lag <= 3:                                  # 快取數據落後超過 3 天 → 重建（避免沿用過期快取）
+            log.info("archive: load panel cache %s", pcache)
+            return cached
+        log.warning("archive: panel cache 落後 %d 天，重建", lag)
 
     def one(sym):
         try:
