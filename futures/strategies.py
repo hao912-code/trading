@@ -282,10 +282,31 @@ def chip_is_select(b, chipf, side="ls", z=250, k=0.0):
     return _to_day_rows(b, u)
 
 
+# H6：大額交易人部位水準，週頻調整，全天持有（日 K）；2026-12-05 事先登記
+CHIP_LEVELS = ["lt10_net", "lt10_inst_net", "lt5_near_net"]
+
+
+def chip_weekly(b, chipf, side="ls", z=250, every=5):
+    """H6：每 every 個交易日依大額交易人淨部位水準（等權 z 分數）決定方向，期間夜盤＋日盤全天持有。
+    日 K 第 D 根在 D−1 日 15:00（夜盤）開盤，此時 D−1 的籌碼尚未公布 → 只用 D−2 日（含）以前的籌碼。"""
+    dates = pd.DatetimeIndex(pd.to_datetime(b["date"]))
+    cols = [c for c in CHIP_LEVELS if c in chipf]
+    comp = _zscore_past(chipf[cols], z).mean(axis=1, skipna=True)
+    comp = comp.shift(1).reindex(dates)                                  # chipf 第 D 列是 D−1 公布 → 再退一日
+    sig = np.sign(comp)
+    if side == "long":
+        sig = sig.clip(lower=0)
+    pos_i = np.arange(len(dates))
+    held = pd.Series(np.where(pos_i % every == 0, sig.values, np.nan), index=dates).ffill().fillna(0.0)
+    return pd.Series(held.values, index=b.index)
+
+
 STRATEGIES["chip_composite"] = ("session", chip_composite)
 STRATEGIES["chip_ridge"] = ("session", chip_ridge)
 PARAM_GRIDS["chip_composite"] = [dict(side=s, z=z) for s in ("ls", "long") for z in (120, 250)]
 PARAM_GRIDS["chip_ridge"] = [dict(train_years=t, alpha=a, side=s) for t in (2, 4) for a in (10.0, 100.0) for s in ("ls", "long")]
 STRATEGIES["chip_is_select"] = ("session", chip_is_select)
+STRATEGIES["chip_weekly"] = ("daily", chip_weekly)
+PARAM_GRIDS["chip_weekly"] = [dict(side=s, z=z, every=n) for s in ("ls", "long") for z in (120, 250) for n in (5, 10)]
 PARAM_GRIDS["chip_is_select"] = [dict(side=s, z=z, k=k) for s in ("ls", "long") for z in (120, 250) for k in (0.0, 0.5)]
-NEEDS = {"nq_lead": "nq", "chip_composite": "chips", "chip_ridge": "chips", "chip_is_select": "chips"}       # 需要額外資料的家族
+NEEDS = {"nq_lead": "nq", "chip_composite": "chips", "chip_ridge": "chips", "chip_is_select": "chips", "chip_weekly": "chips"}       # 需要額外資料的家族

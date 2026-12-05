@@ -77,6 +77,12 @@
   "grid_size": 8,
   "universe": "TX→TMF"
  },
+ "TX→TMF|chip_weekly|35910268fc61": {
+  "family": "chip_weekly",
+  "first_run": "2026-12-05",
+  "grid_size": 8,
+  "universe": "TX→TMF"
+ },
  "TX→TMF|donchian|a9d5261267e9": {
   "family": "donchian",
   "first_run": "2026-12-02",
