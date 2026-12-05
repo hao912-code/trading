@@ -1,37 +1,37 @@
 {
-  "run_at_utc": "2026-12-04T19:05:35+00:00",
-  "data_last_date": "2026-10-31",
-  "status": "FAIL",
+  "run_at_utc": "2026-12-05T00:32:01+00:00",
+  "data_last_date": "2026-12-03",
+  "status": "PASS",
   "checks": [
     {
       "check": "數據新鮮度（最後一日距今天數）",
-      "status": "FAIL",
-      "value": 34,
+      "status": "PASS",
+      "value": 2,
       "expect": "≤ 2 天"
     },
     {
       "check": "最後一日有成交的幣種數 / 前 30 日中位數",
       "status": "PASS",
-      "value": "501 / 493",
+      "value": "500 / 500",
       "expect": "≥ 90%"
     },
     {
       "check": "幣池大小 / IS 平均",
       "status": "PASS",
-      "value": "37 / 39.5",
+      "value": "40 / 39.5",
       "expect": "介於 60%–140%"
     },
     {
       "check": "幣池中可放空（有永續）比例",
       "status": "PASS",
-      "value": "95%",
+      "value": "72%",
       "expect": "≥ 50%"
     },
     {
       "check": "最新一日有完整因子的幣數",
       "status": "PASS",
-      "value": "37（2026-10-31）",
-      "expect": "≥ 80% 幣池且日期 = 2026-10-31"
+      "value": "40（2026-12-03）",
+      "expect": "≥ 80% 幣池且日期 = 2026-12-03"
     },
     {
       "check": "目標權重無缺值",
@@ -42,13 +42,13 @@
     {
       "check": "多頭總曝險",
       "status": "PASS",
-      "value": 0.816,
+      "value": 0.754,
       "expect": "0.5–1.05"
     },
     {
       "check": "空頭總曝險（不含對沖）",
       "status": "PASS",
-      "value": 0.466,
+      "value": 0.365,
       "expect": "≤ 0.55"
     },
     {
@@ -60,7 +60,7 @@
     {
       "check": "BTC 對沖權重",
       "status": "PASS",
-      "value": -0.17,
+      "value": -0.493,
       "expect": "−1.5 ～ 0.5"
     },
     {
@@ -84,7 +84,7 @@
     {
       "check": "最新訊號日距數據最後一日",
       "status": "PASS",
-      "value": 3,
+      "value": 1,
       "expect": "< 7 天"
     },
     {
@@ -96,7 +96,7 @@
     {
       "check": "程式碼雜湊為登記或已記錄的修正版本",
       "status": "PASS",
-      "value": "867584408f6890e2",
+      "value": "3dc2240ac8d5a5ef",
       "expect": "在 approved 清單內"
     }
   ]
