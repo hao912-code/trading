@@ -35,6 +35,12 @@
   "grid_size": 9,
   "universe": "BTC→BTCUSDT"
  },
+ "ETHvol→ETHUSDT|ma_cross|742915946678": {
+  "family": "ma_cross",
+  "first_run": "2026-12-07",
+  "grid_size": 18,
+  "universe": "ETHvol→ETHUSDT"
+ },
  "ETH→ETHUSDT|bollinger_revert|3b30cabdf75a": {
   "family": "bollinger_revert",
   "first_run": "2026-12-07",
