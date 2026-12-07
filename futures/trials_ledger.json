@@ -29,6 +29,12 @@
   "grid_size": 18,
   "universe": "NQ→MNQ"
  },
+ "NQ→MNQ|pre_holiday|374f6e0f4dfe": {
+  "family": "pre_holiday",
+  "first_run": "2026-12-07",
+  "grid_size": 12,
+  "universe": "NQ→MNQ"
+ },
  "NQ→MNQ|rsi_revert|237cd37fccd3": {
   "family": "rsi_revert",
   "first_run": "2026-12-02",
@@ -39,6 +45,12 @@
   "family": "tsmom",
   "first_run": "2026-12-02",
   "grid_size": 8,
+  "universe": "NQ→MNQ"
+ },
+ "NQ→MNQ|turn_of_month|cbee0c4c06a7": {
+  "family": "turn_of_month",
+  "first_run": "2026-12-07",
+  "grid_size": 9,
   "universe": "NQ→MNQ"
  },
  "TX1m→TMF|open_drive|b674cff4cb2e": {
@@ -107,6 +119,12 @@
   "grid_size": 4,
   "universe": "TX→TMF"
  },
+ "TX→TMF|pre_holiday|374f6e0f4dfe": {
+  "family": "pre_holiday",
+  "first_run": "2026-12-07",
+  "grid_size": 12,
+  "universe": "TX→TMF"
+ },
  "TX→TMF|rsi_revert|237cd37fccd3": {
   "family": "rsi_revert",
   "first_run": "2026-12-02",
@@ -123,6 +141,12 @@
   "family": "tsmom",
   "first_run": "2026-12-02",
   "grid_size": 8,
+  "universe": "TX→TMF"
+ },
+ "TX→TMF|turn_of_month|cbee0c4c06a7": {
+  "family": "turn_of_month",
+  "first_run": "2026-12-07",
+  "grid_size": 9,
   "universe": "TX→TMF"
  }
 }

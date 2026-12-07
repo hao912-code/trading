@@ -128,7 +128,7 @@ const pct = (v, d = 1) => v == null || !isFinite(v) ? "–" : (v * 100).toFixed(
 const num = (v, d = 2) => v == null || !isFinite(v) ? "–" : Number(v).toFixed(d);
 const money = (v, cur) => v == null || !isFinite(v) ? "–" : (cur === "USD" ? "$" : "NT$") + Math.round(v).toLocaleString();
 const sgn = v => v > 0 ? "pos" : v < 0 ? "neg" : "";
-const FAM = new Proxy({ma_cross:"均線交叉", donchian:"通道突破", tsmom:"時間序列動量", rsi_revert:"RSI 超賣回歸", bollinger_revert:"布林回歸", session_only:"夜盤效應", gap_fade:"夜盤反向回補", nq_lead:"美股領先", orb:"開盤區間突破", open_drive:"開盤動能延續", vol_managed:"波動率管理只做多", session_nq_trend:"夜盤×NQ 趨勢", chip_composite:"籌碼等權合成", chip_ridge:"籌碼 Ridge 合成", chip_is_select:"籌碼樣本內篩選", chip_weekly:"大額交易人週頻"}, {get: (o, k) => o[k] || k});
+const FAM = new Proxy({ma_cross:"均線交叉", donchian:"通道突破", tsmom:"時間序列動量", rsi_revert:"RSI 超賣回歸", bollinger_revert:"布林回歸", session_only:"夜盤效應", gap_fade:"夜盤反向回補", nq_lead:"美股領先", orb:"開盤區間突破", open_drive:"開盤動能延續", vol_managed:"波動率管理只做多", session_nq_trend:"夜盤×NQ 趨勢", chip_composite:"籌碼等權合成", chip_ridge:"籌碼 Ridge 合成", chip_is_select:"籌碼樣本內篩選", chip_weekly:"大額交易人週頻", turn_of_month:"月初效應", pre_holiday:"長假前效應"}, {get: (o, k) => o[k] || k});
 const UNI = u => ({"TX→TMF": "台指", "NQ→MNQ": "NQ", "TX1m→TMF": "台指 1 分", "NQ60m→MNQ": "NQ 60 分"}[u] || u);
 let R, cur, range = null, sel = -1, filt = "all", page = 0, sortK = "entry_date", sortD = 1;
 
