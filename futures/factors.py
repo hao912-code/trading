@@ -86,3 +86,25 @@ def evaluate_chips(chipf: pd.DataFrame, sb: pd.DataFrame, split: str, formulas: 
             row[f"{tag} t值"] = ic * np.sqrt(max(len(s) - 2, 1)) / np.sqrt(max(1 - ic ** 2, 1e-9))
         rows[k] = row
     return pd.DataFrame(rows).T
+
+
+def correlation(price_f: pd.DataFrame, chip_f: pd.DataFrame | None = None, thresh: float = 0.6) -> dict:
+    """因子間 Spearman 相關。價格因子第 D 列是 D 日收盤後才知道 → 往後挪一天，與「D 日開盤前已知」的籌碼因子對齊。
+    回傳矩陣、|ρ| ≥ thresh 連成的群組、有效獨立因子數（特徵值參與率）。只看因子彼此，不看報酬。"""
+    F = price_f.shift(1).drop(columns=[c for c in ("dow", "expiry_week") if c in price_f], errors="ignore")
+    if chip_f is not None:
+        F = F.join(chip_f, how="inner")
+    C = F.corr(method="spearman", min_periods=250)
+    ev = np.linalg.eigvalsh(C.fillna(0).values)[::-1]
+    grp = {f: {f} for f in C.columns}
+    for i, a in enumerate(C.index):
+        for b in C.columns[i + 1:]:
+            if abs(C.loc[a, b]) >= thresh:
+                u = grp[a] | grp[b]
+                for x in u:
+                    grp[x] = u
+    clusters = sorted({frozenset(v) for v in grp.values()}, key=len, reverse=True)
+    return {"factors": list(C.columns), "matrix": C.round(3).values.tolist(), "threshold": thresh,
+            "clusters": [sorted(c) for c in clusters if len(c) > 1],
+            "independent": sorted(f for c in clusters if len(c) == 1 for f in c),
+            "effective_n": float(ev.sum() ** 2 / (ev ** 2).sum()), "n": int(len(ev)), "days": int(len(F))}

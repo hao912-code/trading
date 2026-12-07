@@ -240,6 +240,8 @@ def run(n_perm: int = 500):
     from .chips import FORMULAS as CHIP_FORMULAS, chip_factors
     chip_all = chip_factors(pd.DatetimeIndex(datas["TX→TMF"]["session"]["date"].unique()), use_institutional=True)
     chip_fac = factors.evaluate_chips(chip_all, datas["TX→TMF"]["session"], SPLIT, CHIP_FORMULAS)
+    fcorr = factors.correlation(factors.compute(datas["TX→TMF"]["daily"], datas["TX→TMF"]["nq"]),
+                                chip_factors(pd.DatetimeIndex(datas["TX→TMF"]["session"]["date"].unique())))
     fac = factors.evaluate(factors.compute(datas["TX→TMF"]["daily"], datas["TX→TMF"]["nq"]), datas["TX→TMF"]["daily"], SPLIT)
     out = {
         "generated_at": datetime.now(timezone.utc).isoformat(timespec="seconds"), "run_tag": run_tag, "split": SPLIT,
@@ -256,6 +258,7 @@ def run(n_perm: int = 500):
         "universes": {u: {"price": v[0], "instrument": v[1], "capital": v[2]} for u, v in UNIVERSES.items()},
         "leaderboard": leaderboard,
         "factors": fac.reset_index().rename(columns={"index": "factor"}).replace({np.nan: None}).to_dict("records"),
+        "factor_corr": fcorr,
         "chip_factors": chip_fac.reset_index().rename(columns={"index": "factor"}).replace({np.nan: None}).to_dict("records"),
         "candidates": reports, "descriptions": DESCRIPTIONS,
     }

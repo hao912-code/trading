@@ -60,6 +60,7 @@ tr.sel{background:var(--hi)!important}
 .note{border-left:3px solid var(--ink);padding:4px 0 4px 12px;margin:10px 0}
 #load{padding:40px 0;font-size:15px}
 details summary{cursor:pointer;font-weight:700;margin:6px 0}
+.cgrid{display:grid;gap:1px;font-size:11px;min-width:640px}.cgrid div{padding:3px 2px;text-align:center;white-space:nowrap}.cgrid .h{color:var(--mute);overflow:hidden;text-overflow:ellipsis}
 .pager{display:flex;gap:6px;align-items:center;justify-content:flex-end;margin-top:8px;font-size:13px}
 @media(max-width:600px){table{font-size:13px}th,td{padding:6px 4px}.fig{height:300px}.fig.p{height:320px}}
 </style>
@@ -115,6 +116,7 @@ details summary{cursor:pointer;font-weight:700;margin:6px 0}
   <div class="scroll"><table id="board"></table></div>
   <details style="margin-top:18px"><summary>因子庫：時間序列 IC（大台日 K，對下一日報酬）</summary><div class="scroll"><table id="factors"></table></div></details>
   <details open><summary>籌碼因子：對當日日盤報酬的 IC（因子在開盤前已知）</summary><div class="scroll"><table id="chipf"></table></div></details>
+  <details open><summary>因子相關性（Spearman，同一資訊時點）</summary><div id="corr"></div></details>
   <details><summary>方法與限制</summary><div id="method" class="small"></div></details>
 </div></div>
 
@@ -283,6 +285,15 @@ function drawRef() {
     R.factors.map(f => `<tr><td>${esc(f.factor)}</td><td class="tl">${esc(f["公式"])}</td><td class="${sgn(f["IS IC"])}">${num(f["IS IC"], 3)}</td><td>${num(f["IS t值"], 1)}</td><td class="${sgn(f["OOS IC"])}">${num(f["OOS IC"], 3)}</td><td>${num(f["OOS t值"], 1)}</td></tr>`).join("") + `</tbody>`;
   $("#chipf").innerHTML = `<thead><tr><th>因子</th><th class="tl">公式</th><th>起始</th><th>樣本內 IC</th><th>t 值</th><th>樣本外 IC</th><th>t 值</th></tr></thead><tbody>` +
     (R.chip_factors || []).map(f => `<tr><td>${esc(f.factor)}</td><td class="tl">${esc(f["公式"])}</td><td>${esc(f["起始"])}</td><td class="${sgn(f["IS IC"])}">${num(f["IS IC"], 3)}</td><td>${num(f["IS t值"], 1)}</td><td class="${sgn(f["OOS IC"])}">${num(f["OOS IC"], 3)}</td><td>${num(f["OOS t值"], 1)}</td></tr>`).join("") + `</tbody>`;
+  const fc = R.factor_corr;
+  if (fc) {
+    const n = fc.factors.length, col = v => { const a = Math.min(1, Math.abs(v)); return v >= 0 ? `color-mix(in srgb, var(--up) ${a * 85}%, var(--bg))` : `color-mix(in srgb, var(--dn) ${a * 85}%, var(--bg))`; };
+    $("#corr").innerHTML = `<p class="small">${fc.n} 個因子只等於約 <b>${num(fc.effective_n, 1)}</b> 個獨立訊號（特徵值參與率，${fc.days.toLocaleString()} 個交易日）。|ρ| ≥ ${fc.threshold} 連成的群組代表資訊高度重疊，同一群放進模型等於重複下注：</p>` +
+      `<ul class="small">${fc.clusters.map(c => `<li>${c.map(esc).join("、")}</li>`).join("")}<li>彼此不高度相關：${fc.independent.map(esc).join("、")}</li></ul>` +
+      `<div class="scroll"><div class="cgrid" style="grid-template-columns:110px repeat(${n},minmax(26px,1fr))"><div></div>${fc.factors.map(f => `<div class="h" title="${esc(f)}">${esc(f.slice(0, 6))}</div>`).join("")}` +
+      fc.matrix.map((row, i) => `<div class="h" style="text-align:left">${esc(fc.factors[i])}</div>` + row.map((v, j) => `<div style="background:${v == null ? "var(--panel)" : col(v)}" title="${esc(fc.factors[i])} × ${esc(fc.factors[j])}：${v == null ? "–" : v.toFixed(2)}">${v == null || i === j ? "" : (Math.abs(v) >= 0.5 ? v.toFixed(1) : "")}</div>`).join("")).join("") + `</div></div>` +
+      `<p class="small mute">顏色：紅＝正相關、綠＝負相關，越深越強；格子只標出 |ρ| ≥ 0.5 的數字，滑鼠移上去看完整數值。</p>`;
+  }
   const d = R.data;
   $("#method").innerHTML = `<p>資料：大台 ${esc(d.TX.from)}～${esc(d.TX.to)}（期交所官方每日行情，日盤＋夜盤 ${d.TX.sessions} 根 session K，主力合約、比例法後復權）；NQ ${esc(d.NQ.from)}～${esc(d.NQ.to)}（Yahoo 連續合約，換月處未復權）。小台、微台追蹤同一指數，價格用大台較長的歷史，成本與每點價值用各自規格。</p>
   <p>回測：每根 K 的部位只用前一根收盤以前的資訊決定，開盤成交；換月續抱扣兩次單邊成本；成本含手續費、期交稅十萬分之二、滑價。報酬以初始資金計，不複利。</p>
