@@ -69,3 +69,36 @@ def test_ratio_adjusted_points_converted_to_raw():
     b["adj_factor"] = 2.0                       # 原始價是調整價的 2 倍
     r = run(b, pd.Series([1, 1]), S, 1e5)
     assert r["equity"]["pnl_points"].tolist() == [2.0, 4.0]          # (51−50)×2；跳空 (52−51)×2 + 盤中 (53−52)×2
+
+
+def test_limit_lock_blocks_buy_at_limit_up_and_sell_at_limit_down():
+    import numpy as np
+    from futures.engine import apply_limit_lock
+    target = np.array([0, 1, 1, 0, 0, -1, -1])
+    lu = np.array([False, True, False, False, False, False, False])     # 第 1 根開盤漲停：買不到，延到第 2 根
+    ld = np.array([False, False, False, True, False, False, False])     # 第 3 根開盤跌停：多單賣不掉，延到第 4 根
+    act, blocked = apply_limit_lock(target, lu, ld)
+    assert act.tolist() == [0, 0, 1, 1, 0, -1, -1]
+    assert blocked.tolist() == [False, True, False, True, False, False, False]
+
+
+def test_limit_lock_allows_selling_into_limit_up():
+    import numpy as np
+    from futures.engine import apply_limit_lock
+    act, blocked = apply_limit_lock(np.array([1, 0]), np.array([False, True]), np.array([False, False]))
+    assert act.tolist() == [1, 0] and not blocked.any()                  # 漲停時賣單（平多）可以成交
+
+
+def test_run_uses_limit_columns():
+    import numpy as np
+    import pandas as pd
+    from futures import engine
+    from futures.specs import SPECS
+    idx = pd.date_range("2024-01-01", periods=4)
+    px = np.array([100.0, 110.0, 111.0, 112.0])
+    bars = pd.DataFrame({"open": px, "high": px, "low": px, "close": px, "raw_open": px, "raw_close": px,
+                         "limit_up": [np.nan, 110.0, 121.0, 122.0], "limit_dn": [np.nan, 90.0, 99.0, 100.0]}, index=idx)
+    res = engine.run(bars, pd.Series([0, 1, 1, 1], index=idx), SPECS["TMF"], 1e6)
+    assert res["equity"]["pos"].tolist() == [0, 0, 1, 1] and res["limit_blocked"] == 1
+    off = engine.run(bars, pd.Series([0, 1, 1, 1], index=idx), SPECS["TMF"], 1e6, limit_lock=False)
+    assert off["equity"]["pos"].tolist() == [0, 1, 1, 1]

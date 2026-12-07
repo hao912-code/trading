@@ -33,7 +33,12 @@ UNIVERSES = {
     "NQ→MNQ": ("NQ", "MNQ", 100_000, ("daily",)),
     "TX1m→TMF": ("TX1m", "TMF", 2_000_000, ("intraday",)),
     "NQ60m→MNQ": ("NQ60m", "MNQ", 100_000, ("intraday",)),
+    # 2026-12-07：同一套價格／日曆策略套到加密貨幣永續（事先登記於 research_log.md）
+    "BTC→BTCUSDT": ("BTC", "BTCP", 100_000, ("daily",)),
+    "ETH→ETHUSDT": ("ETH", "ETHP", 100_000, ("daily",)),
 }
+CRYPTO = ("BTC", "ETH")
+NOT_FOR_CRYPTO = {"pre_holiday"}    # 24/7 市場沒有休市假期，長假前效應不適用
 MIN_YEARS_FOR_ACCEPTANCE = 3.0      # 數據不足 3 年 → 只做探索，不做七大驗證與正式驗收
 LEDGER = os.path.join("futures", "trials_ledger.json")
 DESCRIPTIONS = {
@@ -65,6 +70,9 @@ def load_universe(name: str) -> dict:
         b = intra.load_nq_intraday("60m").reset_index(drop=True)
         b["session"] = "all"
         return {"intraday": b, "nq": None}
+    if src in CRYPTO:
+        from .crypto import crypto_bars
+        return {"daily": crypto_bars(src), "nq": None}
     if src == "TX":
         sb = session_bars("TX", "2008-01-01")
         db = daily_bars("TX").copy()
@@ -104,7 +112,7 @@ def _families(uni: str):
     price_src, _, _, kinds = UNIVERSES[uni]
     out = []
     for fam, (kind, _) in STRATEGIES.items():
-        if kind in kinds and not (NEEDS.get(fam) and price_src != "TX"):
+        if kind in kinds and not (NEEDS.get(fam) and price_src != "TX") and not (price_src in CRYPTO and fam in NOT_FOR_CRYPTO):
             out.append((fam, kind, PARAM_GRIDS[fam]))
     if "intraday" in kinds:
         grids = INTRADAY_GRIDS_60M if price_src == "NQ60m" else INTRADAY_GRIDS
@@ -239,6 +247,7 @@ def run(n_perm: int = 500):
         log.info("  驗證 %s %-16s %s → %d/7", uni, fam, best["params"], passed)
         reports.append(_candidate_report(uni, fam, best, res, checks, extra, spec, cap, datas[uni], price_src_map[uni]))
 
+    comparison = market_comparison(allg, datas, reports)
     from .chips import FORMULAS as CHIP_FORMULAS, chip_factors
     chip_all = chip_factors(pd.DatetimeIndex(datas["TX→TMF"]["session"]["date"].unique()), use_institutional=True)
     chip_fac = factors.evaluate_chips(chip_all, datas["TX→TMF"]["session"], SPLIT, CHIP_FORMULAS)
@@ -262,13 +271,62 @@ def run(n_perm: int = 500):
         "factors": fac.reset_index().rename(columns={"index": "factor"}).replace({np.nan: None}).to_dict("records"),
         "factor_corr": fcorr,
         "chip_factors": chip_fac.reset_index().rename(columns={"index": "factor"}).replace({np.nan: None}).to_dict("records"),
-        "candidates": reports, "descriptions": DESCRIPTIONS,
+        "candidates": reports, "descriptions": DESCRIPTIONS, "comparison": comparison,
     }
     path = os.path.join(OUT, "report.json")
     with open(path, "w") as fh:
         json.dump(_clean(out), fh, ensure_ascii=False, allow_nan=False)      # NaN/inf 不是合法 JSON → 轉成 null
     log.info("報告 → %s（%d 個候選）", path, len(reports))
     return out
+
+
+COMPARE = ("TX→TMF", "NQ→MNQ", "BTC→BTCUSDT", "ETH→ETHUSDT")
+
+
+def _ret_stats(r: pd.Series) -> dict:
+    """日報酬（佔初始資金、不複利）→ Sharpe、年化報酬、最大回撤。"""
+    r = r.dropna()
+    if len(r) < 20 or r.std() == 0:
+        return {}
+    ppy = len(r) / max((r.index.max() - r.index.min()).days / 365.25, 1e-9)
+    cum = r.cumsum()
+    return {"Sharpe": r.mean() / r.std() * np.sqrt(ppy), "年化報酬": r.mean() * ppy, "最大回撤": (cum - cum.cummax()).min()}
+
+
+def market_comparison(allg: pd.DataFrame, datas: dict, reports: list) -> dict:
+    """同一套日 K 策略在台指、NQ、BTC、ETH 的比較：每個市場各自只用樣本內選參數，比較樣本外（同一切點）。
+    買進持有 = 1 倍名目多單；加密貨幣的買進持有也扣資金費率（等於拿著永續多單不動）。"""
+    passed = {(c["universe"], c["family"]): c["passed"] for c in reports if not c.get("explore")}
+    unis = [u for u in COMPARE if u in datas]
+    bench = {}
+    for u in unis:
+        d = datas[u]["daily"]
+        r = d["raw_close"].pct_change()
+        if "funding" in d:
+            r = r - d["funding"]
+        r.index = pd.to_datetime(d["date"]).values
+        bench[u] = {"IS": _ret_stats(r[r.index < SPLIT]), "OOS": _ret_stats(r[r.index >= SPLIT]), "全期": _ret_stats(r)}
+    fams = [f for f in allg[allg["universe"].isin(unis)]["family"].unique()
+            if all(((allg["universe"] == u) & (allg["family"] == f)).any() for u in unis if UNIVERSES[u][0] in CRYPTO)]
+    rows = []
+    for f in fams:
+        row = {"family": f, "markets": {}}
+        for u in unis:
+            g = allg[(allg["universe"] == u) & (allg["family"] == f) & (allg["is_trades"] >= 30)]
+            if not len(g) or g["is_sharpe"].isna().all():
+                continue
+            b = g.loc[g["is_sharpe"].idxmax()]
+            m_full = engine.metrics(b["res"])
+            row["markets"][u] = {"params": b["params"], "IS": _pick(b["m_is"]), "OOS": _pick(b["m_oos"]), "全期": _pick(m_full),
+                                 "passed": passed.get((u, f)), "validated": (u, f) in passed}
+        rows.append(row)
+    return {"universes": unis, "split": SPLIT, "benchmark": bench, "families": rows,
+            "periods": {u: [str(pd.to_datetime(datas[u]["daily"]["date"]).min().date()),
+                            str(pd.to_datetime(datas[u]["daily"]["date"]).max().date())] for u in unis}}
+
+
+def _pick(m: dict) -> dict:
+    return {k: m.get(k) for k in ("Sharpe", "年化報酬", "最大回撤", "交易數", "勝率", "持倉時間比例", "成本佔毛利")}
 
 
 def _explore_extra(res) -> dict:

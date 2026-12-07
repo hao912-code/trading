@@ -22,6 +22,10 @@ SPECS = {
     "TMF": Spec("TMF", "微型臺指（微台）", "TWD", 10, 1, 12, 0.00002, 1.5, 0.075, "TX"),
     "NQ":  Spec("NQ", "Nasdaq-100 E-mini", "USD", 20, 0.25, 2.5, 0.0, 1.0, 0.08, "NQ"),
     "MNQ": Spec("MNQ", "Micro Nasdaq-100", "USD", 2, 0.25, 0.8, 0.0, 1.0, 0.08, "NQ"),
+    # 加密貨幣 USDT 永續（Binance）：1「口」= 最小下單量（0.001 BTC / 0.01 ETH）。
+    # 手續費是按名目比例收 → 借用 tax_rate 欄位：taker 0.05% ＋ 滑價約 0.01% = 單邊 0.06%。資金費率另由 bars["funding"] 計。
+    "BTCP": Spec("BTCUSDT", "BTC USDT 永續", "USD", 0.001, 0.1, 0.0, 0.0006, 0.0, 0.10, "BTC"),
+    "ETHP": Spec("ETHUSDT", "ETH USDT 永續", "USD", 0.01, 0.01, 0.0, 0.0006, 0.0, 0.10, "ETH"),
 }
 
 

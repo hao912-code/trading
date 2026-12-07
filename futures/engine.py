@@ -7,6 +7,13 @@
 
 價格為後復權（換月沒有假跳空）；換月當根若續抱，視為平舊倉＋開新倉，多扣兩次單邊成本。
 交易稅、契約價值用原始價格（raw_open / raw_close）。
+
+漲跌停鎖定（bars 有 limit_up / limit_dn 原始價格欄位時啟用）：
+  開盤價已在漲停 → 買單（加多、空單回補）無法成交；開盤價已在跌停 → 賣單（加空、多單平倉）無法成交。
+  被擋下的部位變動延到下一根「能成交」的 K 線開盤（期間沿用舊部位），不假設能在漲跌停價買到／賣到。
+
+持倉成本（bars 有 funding 欄位時，例如加密貨幣永續的資金費率）：
+  每根 K 扣 pos × 原始開盤價 × 每點價值 × funding；多單付正費率、空單收正費率。計入 cost。
 """
 from __future__ import annotations
 
@@ -46,14 +53,48 @@ def _bars_per_year(bars: pd.DataFrame) -> float:
     return len(bars) / max(yrs, 1e-9)
 
 
+def limit_locks(bars: pd.DataFrame, spec: Spec) -> tuple[np.ndarray, np.ndarray]:
+    """每根 K 開盤是否鎖在漲停／跌停（原始價格，容許半個跳動點誤差）。沒有限制欄位時全為 False。"""
+    n = len(bars)
+    if "limit_up" not in bars or "raw_open" not in bars:
+        return np.zeros(n, bool), np.zeros(n, bool)
+    ro = bars["raw_open"].values.astype(float)
+    up = bars["limit_up"].values.astype(float)
+    dn = bars["limit_dn"].values.astype(float)
+    tol = spec.tick / 2
+    with np.errstate(invalid="ignore"):
+        lu = np.isfinite(up) & (ro >= up - tol)
+        ld = np.isfinite(dn) & (ro <= dn + tol)
+    return lu, ld
+
+
+def apply_limit_lock(target: np.ndarray, lock_up: np.ndarray, lock_dn: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """依序執行：想買但開盤漲停、或想賣但開盤跌停 → 該根維持前一根部位。回傳（實際部位, 受阻旗標）。"""
+    act = target.copy()
+    blocked = np.zeros(len(target), bool)
+    prev = 0
+    for t in range(len(target)):
+        want = target[t]
+        if (want > prev and lock_up[t]) or (want < prev and lock_dn[t]):
+            act[t] = prev
+            blocked[t] = True
+        prev = act[t]
+    return act, blocked
+
+
 def run(bars: pd.DataFrame, pos: pd.Series, spec: Spec, capital: float, with_trades: bool = True,
-        cost_mult: float = 1.0) -> dict:
-    """回傳 equity（逐根）、daily（逐日）、trades（逐筆）。"""
+        cost_mult: float = 1.0, limit_lock: bool = True) -> dict:
+    """回傳 equity（逐根）、daily（逐日）、trades（逐筆）、limit_blocked（被漲跌停擋下的 K 線）。"""
     o, c = bars["open"].values, bars["close"].values
     hi, lo = bars["high"].values, bars["low"].values
     raw_o = bars["raw_open"].values if "raw_open" in bars else bars["raw_close"].shift(1).fillna(bars["raw_close"]).values
     roll = bars["roll"].values.astype(bool) if "roll" in bars else np.zeros(len(bars), bool)
     p = pos.reindex(bars.index).fillna(0).astype(int).values
+    blocked = np.zeros(len(p), bool)
+    if limit_lock:
+        lu, ld = limit_locks(bars, spec)
+        if lu.any() or ld.any():
+            p, blocked = apply_limit_lock(p, lu, ld)
     pp = np.r_[0, p[:-1]]
     f = bars["adj_factor"].values if "adj_factor" in bars else np.ones(len(bars))   # 調整後點數 → 實際點數
     gap = np.r_[0.0, o[1:] - c[:-1]] * f
@@ -63,8 +104,11 @@ def run(bars: pd.DataFrame, pos: pd.Series, spec: Spec, capital: float, with_tra
     unit_cost = cost_mult * (spec.commission + spec.slippage_ticks * spec.tick * spec.point_value
                              + spec.tax_rate * raw_o * spec.point_value)              # 同 specs.cost_per_side（向量化）
     cost = (trade_qty + 2 * roll_qty) * unit_cost
+    if "funding" in bars:
+        cost = cost + p * raw_o * spec.point_value * bars["funding"].fillna(0).values * cost_mult
     money = pts * spec.point_value - cost
-    eq = pd.DataFrame({"pos": p, "pnl_points": pts, "gross": pts * spec.point_value, "cost": cost,
+    eq = pd.DataFrame({"pos": p, "target": pos.reindex(bars.index).fillna(0).astype(int).values,
+                       "limit_blocked": blocked, "pnl_points": pts, "gross": pts * spec.point_value, "cost": cost,
                        "pnl": money, "equity": capital + np.cumsum(money)}, index=bars.index.rename(None))
     if "date" in bars.columns:
         eq["date"] = pd.to_datetime(bars["date"].values)
@@ -76,7 +120,7 @@ def run(bars: pd.DataFrame, pos: pd.Series, spec: Spec, capital: float, with_tra
     daily["ret"] = daily["pnl"] / capital                                 # 以初始資金計（不複利）
     parts = {"intra": p * (c - o) * f, "gap": gap, "unit_cost": unit_cost, "roll_qty": roll_qty, "f": f}
     trades = _trades(bars, p, parts, hi, lo, spec) if with_trades else pd.DataFrame()
-    return {"equity": eq, "daily": daily, "trades": trades, "capital": capital}
+    return {"equity": eq, "daily": daily, "trades": trades, "capital": capital, "limit_blocked": int(blocked.sum())}
 
 
 def _label(bars: pd.DataFrame, i: int) -> str:
@@ -157,4 +201,5 @@ def metrics(res: dict, start=None, end=None) -> dict:
         "平均持有根數": t["bars"].mean() if len(t) else np.nan,
         "持倉時間比例": (d["pos"] != 0).mean(), "成本佔毛利": d["cost"].sum() / d["gross"].sum() if d["gross"].sum() > 0 else np.nan,
         "年數": yrs, "天數": len(r),
+        "漲跌停受阻": int(res["equity"]["limit_blocked"].sum()) if "limit_blocked" in res["equity"] else 0,
     }

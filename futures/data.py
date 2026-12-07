@@ -114,6 +114,7 @@ def front_month(raw: pd.DataFrame) -> pd.DataFrame:
                              ["open", "high", "low", "close", "volume", "oi"]}, "roll": prev is not None and e != prev})
                 prev = e
     out = pd.DataFrame(rows)
+    out = _add_price_limits(out, raw)
     # 換月價差：換月那天前一個 session，新舊合約收盤價差（兩個合約同一時段都有價格）
     gaps = []
     for i in np.where(out["roll"])[0]:
@@ -128,6 +129,30 @@ def front_month(raw: pd.DataFrame) -> pd.DataFrame:
             gaps.append(0.0)
     out["roll_gap"] = 0.0
     out.loc[out["roll"], "roll_gap"] = gaps
+    return out
+
+
+def limit_pct(d) -> float:
+    """臺指期漲跌幅限制：2015-06-01 起 ±10%，之前 ±7%。"""
+    return 0.10 if pd.Timestamp(d) >= pd.Timestamp("2015-06-01") else 0.07
+
+
+def _add_price_limits(out: pd.DataFrame, raw: pd.DataFrame) -> pd.DataFrame:
+    """每個 session 的漲跌停價（原始價格）：基準價 = 同一合約「前一交易日日盤結算價」。
+    夜盤（date = D，D 日日盤之前）與 D 日日盤用同一個基準價，與期交所規則一致；換月時用新合約自己的前日結算價。
+    結算價缺漏時退回前一日日盤收盤價。限制價都在 D−1 收盤後就已知，不構成前視。"""
+    day = raw[raw["session"] == "day"].copy()
+    day["ref"] = day["settle"].where(day["settle"] > 0, day["close"])
+    ref = day.set_index(["date", "expiry"])["ref"]
+    dates = pd.DatetimeIndex(sorted(day["date"].unique()))
+    prev = pd.Series(dates[:-1], index=dates[1:])
+    pdate = out["date"].map(prev)
+    keys = list(zip(pdate, out["expiry"]))
+    r = pd.Series([ref.get(k, np.nan) if pd.notna(k[0]) else np.nan for k in keys], index=out.index)
+    pct = out["date"].map(limit_pct)
+    out["limit_ref"] = r
+    out["limit_up"] = np.floor(r * (1 + pct) + 1e-9)                   # 臺指期跳動點 1 點：漲停價無條件捨去、跌停價無條件進位
+    out["limit_dn"] = np.ceil(r * (1 - pct) - 1e-9)
     return out
 
 
@@ -151,7 +176,9 @@ def session_bars(cid: str = "TX", start: str = "2008-01-01", end: str | None = N
     """連續月 session K 線（夜盤、日盤交錯），index 為 (date, session) 的時間順序。"""
     path = os.path.join(CACHE, f"{cid}_sessions.pkl")
     if os.path.exists(path) and time.time() - os.path.getmtime(path) < 6 * 3600:
-        return pd.read_pickle(path)
+        sb = pd.read_pickle(path)
+        if "limit_up" in sb.columns:                                    # 舊快取沒有漲跌停欄位 → 重建
+            return sb
     sb = back_adjust(front_month(taifex_daily(cid, start, end)))
     sb["ts"] = sb["date"] + pd.to_timedelta(np.where(sb["session"] == "night", -9 * 60, 8 * 60 + 45), unit="min")
     sb = sb.sort_values("ts").reset_index(drop=True)
@@ -165,7 +192,8 @@ def daily_bars(cid: str = "TX", start: str = "2008-01-01", end: str | None = Non
     g = sb.groupby("date")
     d = pd.DataFrame({"open": g["open"].first(), "high": g["high"].max(), "low": g["low"].min(),
                       "close": g["close"].last(), "volume": g["volume"].sum(), "raw_close": g["raw_close"].last(),
-                      "roll": g["roll"].any(), "expiry": g["expiry"].last(), "adj_factor": g["adj_factor"].last()})
+                      "roll": g["roll"].any(), "expiry": g["expiry"].last(), "adj_factor": g["adj_factor"].last(),
+                      "raw_open": g["raw_open"].first(), "limit_up": g["limit_up"].first(), "limit_dn": g["limit_dn"].first()})
     return d
 
 
