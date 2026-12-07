@@ -70,6 +70,7 @@ details summary{cursor:pointer;font-weight:700;margin:6px 0}
   <p class="mute" id="sub">大台／小台／微台與 NQ：資料、因子、回測、七大過度擬合驗證</p>
   <div id="load" class="mute">讀取研究結果中…</div>
   <div id="app" hidden>
+    <div class="picker" id="mkts" role="toolbar" aria-label="市場"><button class="chip" data-m="all" aria-pressed="true">全部市場</button><button class="chip" data-m="tx" aria-pressed="false">台指</button><button class="chip" data-m="nq" aria-pressed="false">NQ</button><button class="chip" data-m="crypto" aria-pressed="false">加密貨幣</button></div>
     <div class="picker" id="picker" role="toolbar" aria-label="選擇策略"></div>
     <div class="kpis" id="kpis"></div>
     <div class="main">
@@ -111,6 +112,14 @@ details summary{cursor:pointer;font-weight:700;margin:6px 0}
   </div>
 </div></div>
 
+<div class="band" id="cmpBand" hidden><div class="wrap">
+  <h2>同一套訊號：台指 vs 加密貨幣</h2>
+  <p class="small mute" id="cmpNote"></p>
+  <div class="scroll"><table id="cmp"></table></div>
+  <p class="small mute" style="margin-top:8px">每格：樣本外 Sharpe（粗體）、樣本外年化報酬、樣本外最大回撤；括號是七大驗證通過數。各市場各自只用樣本內選參數。
+  報酬以初始資金、名目 1 倍、不複利計；回撤超過 −100% 代表實際帳戶已經爆倉（加密貨幣波動是台指的 3～4 倍，同樣 1 倍名目風險大得多）。</p>
+</div></div>
+
 <div class="band" id="refBand" hidden><div class="wrap">
   <h2>全部策略家族（只看樣本內選參數）</h2>
   <div class="scroll"><table id="board"></table></div>
@@ -129,7 +138,9 @@ const num = (v, d = 2) => v == null || !isFinite(v) ? "–" : Number(v).toFixed(
 const money = (v, cur) => v == null || !isFinite(v) ? "–" : (cur === "USD" ? "$" : "NT$") + Math.round(v).toLocaleString();
 const sgn = v => v > 0 ? "pos" : v < 0 ? "neg" : "";
 const FAM = new Proxy({ma_cross:"均線交叉", donchian:"通道突破", tsmom:"時間序列動量", rsi_revert:"RSI 超賣回歸", bollinger_revert:"布林回歸", session_only:"夜盤效應", gap_fade:"夜盤反向回補", nq_lead:"美股領先", orb:"開盤區間突破", open_drive:"開盤動能延續", vol_managed:"波動率管理只做多", session_nq_trend:"夜盤×NQ 趨勢", chip_composite:"籌碼等權合成", chip_ridge:"籌碼 Ridge 合成", chip_is_select:"籌碼樣本內篩選", chip_weekly:"大額交易人週頻", turn_of_month:"月初效應", pre_holiday:"長假前效應"}, {get: (o, k) => o[k] || k});
-const UNI = u => ({"TX→TMF": "台指", "NQ→MNQ": "NQ", "TX1m→TMF": "台指 1 分", "NQ60m→MNQ": "NQ 60 分"}[u] || u);
+const UNI = u => ({"TX→TMF": "台指", "NQ→MNQ": "NQ", "TX1m→TMF": "台指 1 分", "NQ60m→MNQ": "NQ 60 分", "BTC→BTCUSDT": "BTC", "ETH→ETHUSDT": "ETH"}[u] || u);
+const MKT = u => /BTC|ETH/.test(u) ? "crypto" : /^NQ/.test(u) ? "nq" : "tx";
+let mkt = "all";
 let R, cur, range = null, sel = -1, filt = "all", page = 0, sortK = "entry_date", sortD = 1;
 
 async function load() {
@@ -278,6 +289,22 @@ function drawPerm() {
   $("#bootNote").textContent = `Bootstrap 95% 區間：Sharpe ${num(b["Sharpe 2.5%"])}～${num(b["Sharpe 97.5%"])}；最大回撤中位 ${pct(b["最大回撤 中位"], 0)}，最差 5% 情境 ${pct(b["最大回撤 5%（最差）"], 0)}。`;
 }
 
+function drawCmp() {
+  const C = R.comparison; if (!C) return;
+  const U = C.universes, b = C.benchmark;
+  const cell = (m, p) => {
+    if (!m || !m.Sharpe && m.Sharpe !== 0) return `<td>–</td>`;
+    const dd = m["最大回撤"], blown = dd != null && dd <= -1;
+    return `<td><b class="${sgn(m.Sharpe)}">${num(m.Sharpe)}</b>${p != null ? ` <span class="mute">(${p}/7)</span>` : ""}<br><span class="small ${sgn(m["年化報酬"])}">${pct(m["年化報酬"], 0)}</span> <span class="small ${blown ? "" : "mute"}" ${blown ? 'style="font-weight:800"' : ""}>${pct(dd, 0)}${blown ? " 爆倉" : ""}</span></td>`;
+  };
+  $("#cmp").innerHTML = `<thead><tr><th class="tl">策略家族</th>${U.map(u => `<th>${UNI(u)}</th>`).join("")}</tr></thead><tbody>` +
+    `<tr><td class="tl"><b>買進持有</b></td>${U.map(u => cell(b[u].OOS)).join("")}</tr>` +
+    C.families.map(f => `<tr><td class="tl">${FAM[f.family]}</td>${U.map(u => { const m = f.markets[u]; return m ? cell(m.OOS, m.validated ? m.passed : null) : "<td>–</td>"; }).join("")}</tr>`).join("") + `</tbody>`;
+  const beat = U.map(u => [u, C.families.filter(f => f.markets[u] && (f.markets[u].OOS.Sharpe ?? -9) > (b[u].OOS.Sharpe ?? 9)).length]);
+  $("#cmpNote").textContent = `樣本外 ${C.split} 起。樣本外 Sharpe 高於自己市場買進持有的家族數：` + beat.map(([u, n]) => `${UNI(u)} ${n}/${C.families.length}`).join("、") +
+    `。加密貨幣資料 ${C.periods[U.at(-1)][0]} 起（Binance 現貨日 K、UTC 切日），持倉每日扣永續資金費率。`;
+}
+
 function drawRef() {
   $("#board").innerHTML = `<thead><tr><th>商品</th><th class="tl">策略家族</th><th>網格</th><th class="tl">樣本內最佳參數</th><th>最佳 Sharpe</th><th>中位 Sharpe</th><th>正 Sharpe 比例</th></tr></thead><tbody>` +
     R.leaderboard.map(l => `<tr><td>${esc(l.universe)}</td><td class="tl">${FAM[l.family] || esc(l.family)}</td><td>${l.grid}</td><td class="tl">${l.best_params ? esc(Object.entries(l.best_params).map(([a, b]) => a + "=" + b).join(" ")) : "–"}</td><td>${num(l.best_is_sharpe)}</td><td>${num(l.median_is_sharpe)}</td><td>${pct(l.share_positive, 0)}</td></tr>`).join("") + `</tbody>`;
@@ -296,7 +323,8 @@ function drawRef() {
   }
   const d = R.data;
   $("#method").innerHTML = `<p>資料：大台 ${esc(d.TX.from)}～${esc(d.TX.to)}（期交所官方每日行情，日盤＋夜盤 ${d.TX.sessions} 根 session K，主力合約、比例法後復權）；NQ ${esc(d.NQ.from)}～${esc(d.NQ.to)}（Yahoo 連續合約，換月處未復權）。小台、微台追蹤同一指數，價格用大台較長的歷史，成本與每點價值用各自規格。</p>
-  <p>回測：每根 K 的部位只用前一根收盤以前的資訊決定，開盤成交；換月續抱扣兩次單邊成本；成本含手續費、期交稅十萬分之二、滑價。報酬以初始資金計，不複利。</p>
+  <p>加密貨幣：BTC、ETH USDT 永續，價格用 Binance 現貨日 K（2017-08 起），持倉每日扣資金費率（2020 起實際值，之前用預設 0.01%/8 小時）；單邊成本 0.06% 名目。24/7 沒有休市，長假前效應不適用。</p>
+  <p>回測：每根 K 的部位只用前一根收盤以前的資訊決定，開盤成交；換月續抱扣兩次單邊成本；成本含手續費、期交稅十萬分之二、滑價。台指開盤即鎖漲停時買單不成交、鎖跌停時賣單不成交，延到下一根。報酬以初始資金計，不複利。</p>
   <p>研究紀律：${R.n_trials} 組參數全部事先寫定並計入多重檢定；每個家族只用樣本內 Sharpe 選一組（交易 ≥ 30 筆），樣本內 Sharpe ≥ 0.3 才進入驗證；樣本外只看一次，不回頭調參。</p>
   <p>分 K：${Object.entries(R.intraday || {}).map(([u, v]) => `${esc(UNI(u))} ${esc(v.from)}～${esc(v.to)}（${v.bars.toLocaleString()} 根）`).join("；")}。期交所逐筆每天自動轉 1 分 K 累積；滿 ${R.min_years_for_acceptance} 年才做正式驗收。</p>
   <p>累計試驗次數 N = ${R.n_trials}（本次 ${R.n_this_run} 組；歷來每個網格只計一次、只增不減，AI 新增的策略也計入）。</p>
@@ -307,8 +335,14 @@ function drawRef() {
 load().then(r => {
   R = r;
   $("#load").hidden = true; ["#app", "#pxBand", "#trBand", "#diagBand", "#refBand"].forEach(s => $(s).hidden = false);
+  if (R.comparison) { $("#cmpBand").hidden = false; drawCmp(); }
   const order = [...R.candidates].sort((a, b) => (!!a.explore - !!b.explore) || b.passed - a.passed || (b.metrics.OOS.Sharpe ?? 0) - (a.metrics.OOS.Sharpe ?? 0));
-  $("#picker").innerHTML = order.map(c => `<button class="chip" data-id="${esc(c.id)}" aria-pressed="false">${UNI(c.universe)}・${FAM[c.family]}<b>${c.explore ? "探索" : c.passed + "/7"}</b></button>`).join("");
+  $("#picker").innerHTML = order.map(c => `<button class="chip" data-id="${esc(c.id)}" data-mk="${MKT(c.universe)}" aria-pressed="false">${UNI(c.universe)}・${FAM[c.family]}<b>${c.explore ? "探索" : c.passed + "/7"}</b></button>`).join("");
+  document.querySelectorAll("#mkts .chip").forEach(b => b.onclick = () => {
+    mkt = b.dataset.m; document.querySelectorAll("#mkts .chip").forEach(x => x.setAttribute("aria-pressed", x === b));
+    document.querySelectorAll("#picker .chip").forEach(c => c.hidden = mkt !== "all" && c.dataset.mk !== mkt);
+    const first = order.find(c => mkt === "all" || MKT(c.universe) === mkt); if (first && (mkt !== "all" && MKT(cur.universe) !== mkt)) pick(first.id);
+  });
   document.querySelectorAll("#picker .chip").forEach(b => b.onclick = () => pick(b.dataset.id));
   document.querySelectorAll("[data-f]").forEach(b => b.onclick = () => { filt = b.dataset.f; page = 0; document.querySelectorAll("[data-f]").forEach(x => x.setAttribute("aria-pressed", x === b)); drawTrades(); });
   drawRef();
