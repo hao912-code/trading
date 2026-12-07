@@ -36,7 +36,11 @@ UNIVERSES = {
     # 2026-12-07：同一套價格／日曆策略套到加密貨幣永續（事先登記於 research_log.md）
     "BTC→BTCUSDT": ("BTC", "BTCP", 100_000, ("daily",)),
     "ETH→ETHUSDT": ("ETH", "ETHP", 100_000, ("daily",)),
+    # 2026-12-07 H10：ETH 均線交叉改用波動率目標部位（事先寫定 20% 年化、20 日波動、槓桿上限 3 倍；不調參）
+    "ETHvol→ETHUSDT": ("ETH", "ETHP", 100_000, ("daily",)),
 }
+SIZING = {"ETHvol→ETHUSDT": dict(mode="vol", target_vol=0.20, vol_window=20)}
+ONLY = {"ETHvol→ETHUSDT": {"ma_cross"}}
 CRYPTO = ("BTC", "ETH")
 NOT_FOR_CRYPTO = {"pre_holiday"}    # 24/7 市場沒有休市假期，長假前效應不適用
 MIN_YEARS_FOR_ACCEPTANCE = 3.0      # 數據不足 3 年 → 只做探索，不做七大驗證與正式驗收
@@ -113,6 +117,8 @@ def _families(uni: str):
     out = []
     for fam, (kind, _) in STRATEGIES.items():
         if kind in kinds and not (NEEDS.get(fam) and price_src != "TX") and not (price_src in CRYPTO and fam in NOT_FOR_CRYPTO):
+            if uni in ONLY and fam not in ONLY[uni]:
+                continue
             out.append((fam, kind, PARAM_GRIDS[fam]))
     if "intraday" in kinds:
         grids = INTRADAY_GRIDS_60M if price_src == "NQ60m" else INTRADAY_GRIDS
@@ -155,7 +161,7 @@ def run_grid(uni: str, data: dict, db: sqlite3.Connection, run_tag: str) -> pd.D
         for prm in grid:
             units = _signal(fam, bars, prm, data)
             coefs = units.attrs.get("coefs")
-            pos = engine.size_contracts(units, bars, spec, cap)
+            pos = engine.size_contracts(units, bars, spec, cap, **SIZING.get(uni, {}))
             res = engine.run(bars, pos, spec, cap)
             m_is, m_oos = engine.metrics(res, end=pd.Timestamp(split) - pd.Timedelta(days=1)), engine.metrics(res, start=split)
             r = res["daily"]["ret"]
