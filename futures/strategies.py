@@ -310,3 +310,52 @@ STRATEGIES["chip_weekly"] = ("daily", chip_weekly)
 PARAM_GRIDS["chip_weekly"] = [dict(side=s, z=z, every=n) for s in ("ls", "long") for z in (120, 250) for n in (5, 10)]
 PARAM_GRIDS["chip_is_select"] = [dict(side=s, z=z, k=k) for s in ("ls", "long") for z in (120, 250) for k in (0.0, 0.5)]
 NEEDS = {"nq_lead": "nq", "chip_composite": "chips", "chip_ridge": "chips", "chip_is_select": "chips", "chip_weekly": "chips"}       # 需要額外資料的家族
+
+
+# ---------------------------------------------------------------- 日曆資金流（日 K；2026-12-07 事先登記 H7、H8）
+# 部位只取決於交易日曆（期交所／交易所事先公布），不用任何價格 → 不需 shift（同「時段已知」的例外）。
+def _trading_dates(b) -> pd.DatetimeIndex:
+    return pd.DatetimeIndex(pd.to_datetime(b["date"])).normalize()
+
+
+def _extend_calendar(d: pd.DatetimeIndex) -> pd.DatetimeIndex:
+    """數據最後一天之後的交易日尚未出現 → 以平日補到下個月底（近似事先公布的日曆），計算完再截掉。"""
+    tail = pd.bdate_range(d[-1] + pd.Timedelta(days=1), (d[-1] + pd.offsets.MonthEnd(2)))
+    return d.append(tail)
+
+
+def turn_of_month(b, pre=1, post=3):
+    """H7 月初效應：持有當月最後 pre 個交易日到次月前 post 個交易日，只做多。"""
+    d = _trading_dates(b)
+    n = len(d)
+    ext = _extend_calendar(d)
+    per = ext.to_period("M").astype(str).values
+    one = pd.Series(1, index=np.arange(len(ext)))
+    from_start = one.groupby(per).cumcount().values
+    from_end = one[::-1].groupby(per[::-1]).cumcount().values[::-1]
+    u = ((from_end < pre) | (from_start < post)).astype(float)[:n]
+    # 數據第一個月若不完整，「月初第 k 天」會算錯 → 第一個月不持倉
+    first_month = per[:n] == per[0]
+    u[first_month] = 0.0
+    return pd.Series(u, index=b.index)
+
+
+def pre_holiday(b, pre=1, post=0, min_skip=1):
+    """H8 長假前效應：與下一個交易日之間跳過 ≥ min_skip 個平日的交易日 = 假期前最後一日；
+    持有其前 pre 個交易日（含當日），post=1 時再持有假期後第一個交易日。只做多。"""
+    d = _trading_dates(b)
+    n = len(d)
+    ext = _extend_calendar(d)
+    a = ext.values.astype("datetime64[D]")
+    skip = np.busday_count(a[:-1] + np.timedelta64(1, "D"), a[1:])                          # 相鄰交易日之間跳過的平日數
+    last = np.r_[skip >= min_skip, False]
+    u = np.zeros(len(ext))
+    for j in np.flatnonzero(last):
+        u[max(0, j - pre + 1): j + 1 + post] = 1.0
+    return pd.Series(u[:n], index=b.index)
+
+
+STRATEGIES["turn_of_month"] = ("daily", turn_of_month)
+STRATEGIES["pre_holiday"] = ("daily", pre_holiday)
+PARAM_GRIDS["turn_of_month"] = [dict(pre=p, post=q) for p in (1, 2, 3) for q in (2, 3, 4)]
+PARAM_GRIDS["pre_holiday"] = [dict(pre=p, post=q, min_skip=m) for p in (1, 2, 3) for q in (0, 1) for m in (1, 2)]
