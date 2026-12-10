@@ -1,12 +1,12 @@
 {
-  "run_at_utc": "2026-12-09T21:20:28+00:00",
+  "run_at_utc": "2026-12-10T00:55:31+00:00",
   "data_last_date": "2026-12-08",
   "status": "PASS",
   "checks": [
     {
       "check": "數據新鮮度（最後一日距今天數）",
       "status": "PASS",
-      "value": 1,
+      "value": 2,
       "expect": "≤ 2 天"
     },
     {
