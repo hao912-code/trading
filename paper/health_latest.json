@@ -1,12 +1,12 @@
 {
-  "run_at_utc": "2026-12-10T00:55:31+00:00",
-  "data_last_date": "2026-12-08",
+  "run_at_utc": "2026-12-10T23:05:12+00:00",
+  "data_last_date": "2026-12-09",
   "status": "PASS",
   "checks": [
     {
       "check": "數據新鮮度（最後一日距今天數）",
       "status": "PASS",
-      "value": 2,
+      "value": 1,
       "expect": "≤ 2 天"
     },
     {
@@ -18,20 +18,20 @@
     {
       "check": "幣池大小 / IS 平均",
       "status": "PASS",
-      "value": "40 / 39.5",
+      "value": "39 / 39.5",
       "expect": "介於 60%–140%"
     },
     {
       "check": "幣池中可放空（有永續）比例",
       "status": "PASS",
-      "value": "72%",
+      "value": "74%",
       "expect": "≥ 50%"
     },
     {
       "check": "最新一日有完整因子的幣數",
       "status": "PASS",
-      "value": "40（2026-12-08）",
-      "expect": "≥ 80% 幣池且日期 = 2026-12-08"
+      "value": "39（2026-12-09）",
+      "expect": "≥ 80% 幣池且日期 = 2026-12-09"
     },
     {
       "check": "目標權重無缺值",
@@ -84,7 +84,7 @@
     {
       "check": "最新訊號日距數據最後一日",
       "status": "PASS",
-      "value": 1,
+      "value": 2,
       "expect": "< 7 天"
     },
     {
