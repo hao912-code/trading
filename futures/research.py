@@ -137,7 +137,7 @@ def split_for(uni: str, data: dict) -> tuple[str, float]:
     return str(pd.Timestamp(days[int(len(days) * 0.7)]).date()), yrs
 
 
-def update_ledger(allg: pd.DataFrame) -> int:
+def update_ledger(allg: pd.DataFrame, extra: list[tuple[str, str, list]] | None = None) -> int:
     """累計試驗紀錄：每個（商品, 家族, 網格內容）只記一次；N = 歷來所有網格大小的總和（只增不減）。"""
     led = json.load(open(LEDGER)) if os.path.exists(LEDGER) else {}
     today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
@@ -146,6 +146,11 @@ def update_ledger(allg: pd.DataFrame) -> int:
         k = f"{uni}|{fam}|{sig}"
         if k not in led:
             led[k] = {"universe": uni, "family": fam, "grid_size": len(g), "first_run": today}
+    for uni, fam, keys in extra or []:                     # 非網格的試驗（例如組合）
+        sig = hashlib.sha256(json.dumps(sorted(keys), ensure_ascii=False).encode()).hexdigest()[:12]
+        k = f"{uni}|{fam}|{sig}"
+        if k not in led:
+            led[k] = {"universe": uni, "family": fam, "grid_size": len(keys), "first_run": today}
     with open(LEDGER, "w") as fh:
         json.dump(led, fh, ensure_ascii=False, indent=1, sort_keys=True)
     return sum(v["grid_size"] for v in led.values())
@@ -210,7 +215,9 @@ def run(n_perm: int = 500):
             log.warning("略過 %s：沒有資料（%s）", u, e)
     grids = {u: run_grid(u, datas[u], db, run_tag) for u in datas}
     allg = pd.concat(grids.values(), ignore_index=True)
-    n_trials = update_ledger(allg)                       # 累計（含過去各週 AI 加入的網格）
+    from . import risk
+    PORT_SPEC = ["H11 risk_parity monthly lb60 budget15 is-best-of " + ",".join(risk.SHARED_FAMILIES) + " @ " + ",".join(risk.PORT_MARKETS)]
+    n_trials = update_ledger(allg, extra=[("PORTFOLIO", "risk_parity", PORT_SPEC)])   # 累計（含過去各週 AI 加入的網格）
     log.info("本次 %d 組；累計試驗次數 N = %d", len(allg), n_trials)
     status = {u: dict(zip(("split", "years"), split_for(u, datas[u]))) for u in datas}
     # Deflated Sharpe 的「試驗間 Sharpe 變異數」只用可驗收（數據 ≥ MIN_YEARS）的試驗估計：
@@ -254,6 +261,13 @@ def run(n_perm: int = 500):
         reports.append(_candidate_report(uni, fam, best, res, checks, extra, spec, cap, datas[uni], price_src_map[uni]))
 
     comparison = market_comparison(allg, datas, reports)
+
+    def _cost2(row):
+        spec = SPECS[UNIVERSES[row["universe"]][1]]
+        return engine.run(row["bars"], row["pos"], spec, UNIVERSES[row["universe"]][2], with_trades=False, cost_mult=2.0)["daily"]["ret"]
+    portfolio = risk.build_portfolio(allg, SPLIT, n_trials, var_sr, cost2_fn=_cost2)
+    log.info("H11 組合 %s：槓桿 %.2f，%d/8，OOS 回撤 %.1f%%", [c["universe"] + ":" + c["family"] for c in portfolio["components"]],
+             portfolio["k"], portfolio["passed"], 100 * portfolio["metrics"]["OOS"]["最大回撤"])
     from .chips import FORMULAS as CHIP_FORMULAS, chip_factors
     chip_all = chip_factors(pd.DatetimeIndex(datas["TX→TMF"]["session"]["date"].unique()), use_institutional=True)
     chip_fac = factors.evaluate_chips(chip_all, datas["TX→TMF"]["session"], SPLIT, CHIP_FORMULAS)
@@ -277,7 +291,8 @@ def run(n_perm: int = 500):
         "factors": fac.reset_index().rename(columns={"index": "factor"}).replace({np.nan: None}).to_dict("records"),
         "factor_corr": fcorr,
         "chip_factors": chip_fac.reset_index().rename(columns={"index": "factor"}).replace({np.nan: None}).to_dict("records"),
-        "candidates": reports, "descriptions": DESCRIPTIONS, "comparison": comparison,
+        "candidates": reports, "descriptions": DESCRIPTIONS, "comparison": comparison, "portfolio": portfolio,
+        "risk_budget": risk.BUDGET,
     }
     path = os.path.join(OUT, "report.json")
     with open(path, "w") as fh:
@@ -359,6 +374,9 @@ def _candidate_report(uni, fam, best, res, checks, extra, spec, cap, data, price
             "pnl", "cost", "mfe_points", "mae_points"]
     m_full = engine.metrics(res)
     wf = extra["walk_forward"]
+    from . import risk
+    rr = risk.risk_report(d["ret"], (explore or {}).get("split") or SPLIT)
+    rdd = risk.comp_dd_series(d["ret"])
     return {
         "id": f"{uni}|{fam}", "universe": uni, "family": fam, "params": best["params"], "kind": best["kind"],
         "instrument": spec.symbol, "capital": cap, "currency": spec.currency, "description": DESCRIPTIONS[fam],
@@ -374,4 +392,5 @@ def _candidate_report(uni, fam, best, res, checks, extra, spec, cap, data, price
         "null_sharpes": [round(float(x), 3) for x in extra["null_sharpes"] if np.isfinite(x)],
         "bootstrap": extra["bootstrap"],
         "weights": __import__("futures.strategies", fromlist=["weight_diagnostics"]).weight_diagnostics(best.get("coefs")),
+        "risk": rr, "dd_comp": [round(float(x), 5) for x in rdd.values],
     }

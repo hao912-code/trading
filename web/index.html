@@ -112,12 +112,33 @@ details summary{cursor:pointer;font-weight:700;margin:6px 0}
   </div>
 </div></div>
 
+<div class="band" id="pfBand" hidden><div class="wrap">
+  <h2 id="pfTitle">分散組合（H11）</h2>
+  <p class="small mute" id="pfSub"></p>
+  <div class="kpis" id="pfKpis"></div>
+  <div class="main">
+    <section>
+      <div class="legend"><span><i class="sw" style="background:var(--line)"></i>組合權益（複利，起點 1）</span><span><i class="sw" style="background:var(--oos);height:10px"></i>樣本外</span><span><i class="sw" style="background:var(--dn);height:10px;opacity:.35"></i>回撤</span></div>
+      <div class="fig" id="pfEq" style="height:300px"></div>
+      <div class="fig s" id="pfDd" style="height:110px"></div>
+      <h3 style="margin-top:16px">成分（每個市場只用樣本內選出）</h3>
+      <div class="scroll"><table id="pfComp"></table></div>
+      <p class="small mute" id="pfNote" style="margin-top:8px"></p>
+    </section>
+    <section>
+      <h3>驗證（含回撤預算）</h3>
+      <ul class="checks" id="pfChecks"></ul>
+      <h3 style="margin-top:16px">逐年報酬</h3><div id="pfYear"></div>
+    </section>
+  </div>
+</div></div>
+
 <div class="band" id="cmpBand" hidden><div class="wrap">
   <h2>同一套訊號：台指 vs 加密貨幣</h2>
   <p class="small mute" id="cmpNote"></p>
   <div class="scroll"><table id="cmp"></table></div>
   <p class="small mute" style="margin-top:8px">每格：樣本外 Sharpe（粗體）、樣本外年化報酬、樣本外最大回撤；括號是七大驗證通過數。各市場各自只用樣本內選參數。
-  報酬以初始資金、名目 1 倍、不複利計；回撤超過 −100% 代表實際帳戶已經爆倉（加密貨幣波動是台指的 3～4 倍，同樣 1 倍名目風險大得多）。</p>
+  報酬以初始資金、名目 1 倍、不複利計（此表沿用舊算法以便比較；策略頁與組合的回撤已改為複利）；回撤超過 −100% 代表實際帳戶已經爆倉（加密貨幣波動是台指的 3～4 倍，同樣 1 倍名目風險大得多）。</p>
 </div></div>
 
 <div class="band" id="refBand" hidden><div class="wrap">
@@ -175,7 +196,8 @@ function render() {
   const sp = c.explore ? c.explore.split : R.split;
   $("#sub").textContent = `${c.description}。下單商品 ${c.instrument}，資金 ${money(c.capital, cy)}，名目 1 倍；樣本內至 ${sp} 前，之後為樣本外。`;
   const k = [["樣本內 Sharpe", num(m.IS.Sharpe)], ["樣本外 Sharpe", num(m.OOS.Sharpe)], ["全期年化報酬", pct(m["全期"]["年化報酬"])],
-    ["最大回撤", pct(m["全期"]["最大回撤"])], ["交易數", m["全期"]["交易數"]], ["勝率", pct(m["全期"]["勝率"], 0)], ["獲利因子", num(m["全期"]["獲利因子"])]];
+    ["最大回撤（複利）", pct(c.risk ? c.risk.mdd_1x : m["全期"]["最大回撤"])], ["交易數", m["全期"]["交易數"]], ["勝率", pct(m["全期"]["勝率"], 0)], ["獲利因子", num(m["全期"]["獲利因子"])]];
+  if (c.risk && c.risk.k != null) k.push([`回撤 ${pct(c.risk.budget, 0)} 預算：槓桿`, num(c.risk.k) + "×"], ["預算下樣本外年化", pct(c.risk.cagr_k_oos)], ["預算下樣本外回撤", pct(c.risk.mdd_k_oos) + (c.risk.oos_within_budget ? "" : " 超標")]);
   $("#kpis").innerHTML = `<div class="kpi"><div class="v"><span class="verdict">${c.explore ? "探索" : c.passed + "/7"}</span></div><div class="l">${c.explore ? "樣本不足，不驗收" : c.accepted ? "正式驗收：通過" : "正式驗收：未通過"}</div></div>` +
     k.map(([l, v]) => `<div class="kpi"><div class="v">${esc(v)}</div><div class="l">${l}</div></div>`).join("");
   $("#checks").innerHTML = c.explore ? `<li><span class="mark no">–</span><div><div class="n">樣本不足，未做驗證</div><div>需要至少 ${R.min_years_for_acceptance} 年數據才做七大驗證；目前 ${num(c.explore.years, 2)} 年。分 K 每天自動累積中，或匯入券商的歷史分 K。</div><div class="r">探索結果只用來決定值不值得繼續收集數據，不能拿來交易</div></div></li>` : c.checks.map(x => `<li><span class="mark ${x.passed ? "ok" : "no"}">${x.passed ? "✓" : "✗"}</span><div><div class="n">${esc(x.name)}</div><div>${esc(x.value)}</div><div class="r">${esc(x.rule)}</div></div></li>`).join("");
@@ -210,11 +232,11 @@ function drawEq() {
     `<text x="${sp + 6}" y="${Tp + 14}">樣本外 →</text><text x="${W - Rr}" y="${y(e.cum.at(-1)) - 8}" text-anchor="end" style="fill:var(--ink);font-weight:800">${pct(e.cum.at(-1), 0)}</text></svg>`;
 }
 function drawDD() {
-  const el = $("#dd"), {W, H} = svgBox(el), e = cur.equity, t = e.t.map(T), L = 52, Rr = 14; if (W < 80 || H < 40) return;
+  const el = $("#dd"), {W, H} = svgBox(el), e0 = cur.equity, e = {t: e0.t, dd: cur.dd_comp || e0.dd}, t = e.t.map(T), L = 52, Rr = 14; if (W < 80 || H < 40) return;
   const lo = Math.min(...e.dd), x = scaleX(t[0], t.at(-1), L, W - Rr), y = scaleY(lo, 0, 6, H - 6);
   const d = "M" + x(t[0]) + "," + y(0) + e.dd.map((v, i) => "L" + x(t[i]).toFixed(1) + "," + y(v).toFixed(1)).join("") + "L" + x(t.at(-1)) + "," + y(0) + "Z";
   const im = e.dd.indexOf(lo);
-  el.innerHTML = `<svg><path d="${d}" fill="var(--dn)" opacity=".35"/><text x="${L - 6}" y="${y(0) + 4}" text-anchor="end">0%</text><text x="${L - 6}" y="${y(lo) + 4}" text-anchor="end">${pct(lo, 0)}</text><text x="${Math.min(x(t[im]) + 6, W - 120)}" y="${y(lo) + 4}">最大回撤 ${e.t[im]}</text></svg>`;
+  el.innerHTML = `<svg><path d="${d}" fill="var(--dn)" opacity=".35"/><text x="${L - 6}" y="${y(0) + 4}" text-anchor="end">0%</text><text x="${L - 6}" y="${y(lo) + 4}" text-anchor="end">${pct(lo, 0)}</text><text x="${Math.min(x(t[im]) + 6, W - 160)}" y="${y(lo) + 4}">最大回撤（複利）${e.t[im]}</text></svg>`;
 }
 
 function drawRanges() {
@@ -289,6 +311,41 @@ function drawPerm() {
   $("#bootNote").textContent = `Bootstrap 95% 區間：Sharpe ${num(b["Sharpe 2.5%"])}～${num(b["Sharpe 97.5%"])}；最大回撤中位 ${pct(b["最大回撤 中位"], 0)}，最差 5% 情境 ${pct(b["最大回撤 5%（最差）"], 0)}。`;
 }
 
+function drawPf() {
+  const P = R.portfolio; if (!P) return;
+  const M = P.metrics, b = R.risk_budget;
+  $("#pfTitle").textContent = `分散組合：四個市場風險平價，樣本外回撤 ${pct(M.OOS["最大回撤"])}，年化 ${pct(M.OOS["年化"])}`;
+  $("#pfSub").textContent = `台指、NQ、BTC、ETH 各取樣本內最好的一組，每月按過去 60 日波動的倒數配權重；組合槓桿 ${num(P.k)} 倍只用 ${P.split} 前的資料決定，目標是回撤 ${pct(b, 0)} 以內（拔靴法最差 5% 情境）。`;
+  const k = [["樣本內 Sharpe", num(M.IS.Sharpe)], ["樣本外 Sharpe", num(M.OOS.Sharpe)], ["樣本內年化", pct(M.IS["年化"])], ["樣本外年化", pct(M.OOS["年化"])], ["樣本外最大回撤", pct(M.OOS["最大回撤"])], ["全期最大回撤", pct(M["全期"]["最大回撤"])]];
+  $("#pfKpis").innerHTML = `<div class="kpi"><div class="v"><span class="verdict">${P.passed}/8</span></div><div class="l">${P.checks.every(c => c.passed) ? "通過" : "未全部通過"}</div></div>` + k.map(([l, v]) => `<div class="kpi"><div class="v">${esc(v)}</div><div class="l">${l}</div></div>`).join("");
+  $("#pfChecks").innerHTML = P.checks.map(x => { const na = /不適用/.test(x.value); return `<li><span class="mark ${na ? "no" : x.passed ? "ok" : "no"}">${na ? "–" : x.passed ? "✓" : "✗"}</span><div><div class="n">${esc(x.name)}</div><div>${esc(x.value)}</div><div class="r">${esc(x.rule)}</div></div></li>`; }).join("");
+  const A = P.components_alone;
+  $("#pfComp").innerHTML = `<thead><tr><th class="tl">市場</th><th class="tl">策略</th><th class="tl">參數</th><th>樣本內 Sharpe</th><th>平均權重</th><th>最新權重</th><th>單獨 1 倍回撤</th></tr></thead><tbody>` +
+    P.components.map(c => `<tr><td class="tl">${UNI(c.universe)}</td><td class="tl">${FAM[c.family]}</td><td class="tl">${esc(Object.entries(c.params).map(([a, v]) => a + "=" + v).join(" "))}</td><td>${num(c.is_sharpe)}</td><td>${pct(P.weights_avg[c.universe], 0)}</td><td>${pct(P.weights_latest[c.universe], 0)}</td><td>${pct(A[c.universe].mdd_1x, 0)}</td></tr>`).join("") + `</tbody>`;
+  const C = P.corr, off = []; C.names.forEach((a, i) => C.names.forEach((bb, j) => { if (j > i) off.push(`${UNI(a)}–${UNI(bb)} ${num(C.m[i][j])}`); }));
+  $("#pfNote").textContent = `成分日報酬相關性：${off.join("、")}。${P.notes}`;
+  const y = Object.entries(P.yearly), mx = Math.max(...y.map(([, v]) => Math.abs(v)), 1e-9);
+  $("#pfYear").innerHTML = y.map(([kk, v]) => { const w = Math.abs(v) / mx * 50; return `<div class="yr"><span>${kk}</span><div class="t"><i style="left:${v >= 0 ? 50 : 50 - w}%;width:${w}%;background:${v >= 0 ? "var(--up)" : "var(--dn)"}"></i></div><span class="${sgn(v)}" style="text-align:right">${pct(v)}</span></div>`; }).join("");
+  drawPfCharts();
+}
+function drawPfCharts() {
+  const P = R.portfolio; if (!P) return;
+  const E = P.equity, t = E.t.map(T);
+  { const el = $("#pfEq"), {W, H} = svgBox(el); if (W < 80 || H < 40) return;
+    const L = 52, Rr = 14, Tp = 10, B = 26, lo = Math.min(...E.eq), hi = Math.max(...E.eq);
+    const x = scaleX(t[0], t.at(-1), L, W - Rr), y = scaleY(lo, hi, Tp, H - B), sp = x(T(P.split));
+    const yrs = [...new Set(E.t.map(s => +s.slice(0, 4)))];
+    el.innerHTML = `<svg><rect x="${sp}" y="${Tp}" width="${W - Rr - sp}" height="${H - B - Tp}" fill="var(--oos)"/>` +
+      ticks(lo, hi, 5).map(v => `<line x1="${L}" x2="${W - Rr}" y1="${y(v)}" y2="${y(v)}" stroke="var(--rule)"/><text x="${L - 6}" y="${y(v) + 4}" text-anchor="end">${num(v, 1)}</text>`).join("") +
+      yrs.filter(v => v % (W > 700 ? 1 : 2) === 0 && x(Date.UTC(v, 0, 1)) >= L).map(v => `<text x="${x(Date.UTC(v, 0, 1))}" y="${H - 6}" text-anchor="middle">${v}</text>`).join("") +
+      `<path d="${E.eq.map((v, i) => (i ? "L" : "M") + x(t[i]).toFixed(1) + "," + y(v).toFixed(1)).join("")}" fill="none" stroke="var(--line)" stroke-width="2.2"/>` +
+      `<text x="${W - Rr}" y="${y(E.eq.at(-1)) - 8}" text-anchor="end" style="fill:var(--ink);font-weight:800">${num(E.eq.at(-1), 2)}</text></svg>`; }
+  { const el = $("#pfDd"), {W, H} = svgBox(el); if (W < 80 || H < 40) return;
+    const L = 52, Rr = 14, lo = Math.min(...E.dd, -R.risk_budget), x = scaleX(t[0], t.at(-1), L, W - Rr), y = scaleY(lo, 0, 6, H - 6);
+    const d = "M" + x(t[0]) + "," + y(0) + E.dd.map((v, i) => "L" + x(t[i]).toFixed(1) + "," + y(v).toFixed(1)).join("") + "L" + x(t.at(-1)) + "," + y(0) + "Z";
+    el.innerHTML = `<svg><path d="${d}" fill="var(--dn)" opacity=".35"/><line x1="${L}" x2="${W - Rr}" y1="${y(-R.risk_budget)}" y2="${y(-R.risk_budget)}" stroke="var(--ink)" stroke-dasharray="4 3"/><text x="${L - 6}" y="${y(0) + 4}" text-anchor="end">0%</text><text x="${L - 6}" y="${y(-R.risk_budget) + 4}" text-anchor="end">${pct(-R.risk_budget, 0)}</text><text x="${W - Rr}" y="${y(-R.risk_budget) - 4}" text-anchor="end">回撤預算</text></svg>`; }
+}
+
 function drawCmp() {
   const C = R.comparison; if (!C) return;
   const U = C.universes, b = C.benchmark;
@@ -336,6 +393,7 @@ load().then(r => {
   R = r;
   $("#load").hidden = true; ["#app", "#pxBand", "#trBand", "#diagBand", "#refBand"].forEach(s => $(s).hidden = false);
   if (R.comparison) { $("#cmpBand").hidden = false; drawCmp(); }
+  if (R.portfolio) { $("#pfBand").hidden = false; drawPf(); }
   const order = [...R.candidates].sort((a, b) => (!!a.explore - !!b.explore) || b.passed - a.passed || (b.metrics.OOS.Sharpe ?? 0) - (a.metrics.OOS.Sharpe ?? 0));
   $("#picker").innerHTML = order.map(c => `<button class="chip" data-id="${esc(c.id)}" data-mk="${MKT(c.universe)}" aria-pressed="false">${UNI(c.universe)}・${FAM[c.family]}<b>${c.explore ? "探索" : c.passed + "/7"}</b></button>`).join("");
   document.querySelectorAll("#mkts .chip").forEach(b => b.onclick = () => {
@@ -348,7 +406,7 @@ load().then(r => {
   drawRef();
   const h = location.hash.slice(1), want = order.find(c => h && h === (c.family + "-" + c.universe).replace(/[^a-z0-9]+/gi, "-").toLowerCase());
   pick((want || order[0]).id);
-  const ro = new ResizeObserver(() => { if (cur) { drawEq(); drawDD(); drawPx(); drawWF(); drawPerm(); } }); ro.observe(document.body);
+  const ro = new ResizeObserver(() => { if (cur) { drawEq(); drawDD(); drawPx(); drawWF(); drawPerm(); } drawPfCharts(); }); ro.observe(document.body);
 }).catch(e => { $("#load").textContent = "讀取失敗：" + e.message; });
 }
 </script>

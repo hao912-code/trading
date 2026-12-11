@@ -131,6 +131,12 @@
   "grid_size": 9,
   "universe": "NQ→MNQ"
  },
+ "PORTFOLIO|risk_parity|28e04765674e": {
+  "family": "risk_parity",
+  "first_run": "2026-12-11",
+  "grid_size": 1,
+  "universe": "PORTFOLIO"
+ },
  "TX1m→TMF|open_drive|b674cff4cb2e": {
   "family": "open_drive",
   "first_run": "2026-12-02",
