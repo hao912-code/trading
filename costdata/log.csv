@@ -71,3 +71,5 @@ run_at_utc,market,endpoint,rows,symbols,errors
 2026-12-19T02:45:43+00:00,perp,-,0,0,https://fapi.binance.com HTTP 451
 2026-12-19T11:05:30+00:00,spot,https://data-api.binance.vision,147,49,
 2026-12-19T11:05:30+00:00,perp,-,0,0,https://fapi.binance.com HTTP 451
+2026-12-19T16:05:22+00:00,spot,https://data-api.binance.vision,138,46,
+2026-12-19T16:05:22+00:00,perp,-,0,0,https://fapi.binance.com HTTP 451
