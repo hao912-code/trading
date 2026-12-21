@@ -43,3 +43,43 @@ run_at_utc,market,endpoint,rows,symbols,errors
 2026-12-12T12:31:51+00:00,perp,-,0,0,https://fapi.binance.com HTTP 451
 2026-12-13T07:06:46+00:00,spot,https://data-api.binance.vision,114,38,
 2026-12-13T07:06:46+00:00,perp,-,0,0,https://fapi.binance.com HTTP 451
+2026-12-14T02:42:07+00:00,spot,https://data-api.binance.vision,120,40,
+2026-12-14T02:42:07+00:00,perp,-,0,0,https://fapi.binance.com HTTP 451
+2026-12-14T23:35:25+00:00,spot,https://data-api.binance.vision,144,48,
+2026-12-14T23:35:25+00:00,perp,-,0,0,https://fapi.binance.com HTTP 451
+2026-12-15T17:05:58+00:00,spot,https://data-api.binance.vision,183,61,
+2026-12-15T17:05:58+00:00,perp,-,0,0,https://fapi.binance.com HTTP 451
+2026-12-16T08:10:54+00:00,spot,https://data-api.binance.vision,180,60,
+2026-12-16T08:10:54+00:00,perp,-,0,0,https://fapi.binance.com HTTP 451
+2026-12-16T20:27:06+00:00,spot,https://data-api.binance.vision,162,54,
+2026-12-16T20:27:06+00:00,perp,-,0,0,https://fapi.binance.com HTTP 451
+2026-12-17T03:34:55+00:00,spot,https://data-api.binance.vision,162,54,
+2026-12-17T03:34:55+00:00,perp,-,0,0,https://fapi.binance.com HTTP 451
+2026-12-17T11:57:52+00:00,spot,https://data-api.binance.vision,141,47,
+2026-12-17T11:57:52+00:00,perp,-,0,0,https://fapi.binance.com HTTP 451
+2026-12-17T21:32:56+00:00,spot,https://data-api.binance.vision,144,48,
+2026-12-17T21:32:56+00:00,perp,-,0,0,https://fapi.binance.com HTTP 451
+2026-12-18T02:49:16+00:00,spot,https://data-api.binance.vision,150,50,
+2026-12-18T02:49:16+00:00,perp,-,0,0,https://fapi.binance.com HTTP 451
+2026-12-18T11:40:00+00:00,spot,https://data-api.binance.vision,144,48,
+2026-12-18T11:40:00+00:00,perp,-,0,0,https://fapi.binance.com HTTP 451
+2026-12-18T16:57:38+00:00,spot,https://data-api.binance.vision,162,54,
+2026-12-18T16:57:38+00:00,perp,-,0,0,https://fapi.binance.com HTTP 451
+2026-12-18T21:20:22+00:00,spot,https://data-api.binance.vision,156,52,
+2026-12-18T21:20:22+00:00,perp,-,0,0,https://fapi.binance.com HTTP 451
+2026-12-19T02:45:43+00:00,spot,https://data-api.binance.vision,156,52,
+2026-12-19T02:45:43+00:00,perp,-,0,0,https://fapi.binance.com HTTP 451
+2026-12-19T11:05:30+00:00,spot,https://data-api.binance.vision,147,49,
+2026-12-19T11:05:30+00:00,perp,-,0,0,https://fapi.binance.com HTTP 451
+2026-12-19T16:05:22+00:00,spot,https://data-api.binance.vision,138,46,
+2026-12-19T16:05:22+00:00,perp,-,0,0,https://fapi.binance.com HTTP 451
+2026-12-19T20:37:40+00:00,spot,https://data-api.binance.vision,123,41,
+2026-12-19T20:37:40+00:00,perp,-,0,0,https://fapi.binance.com HTTP 451
+2026-12-20T02:27:50+00:00,spot,https://data-api.binance.vision,99,33,
+2026-12-20T02:27:50+00:00,perp,-,0,0,https://fapi.binance.com HTTP 451
+2026-12-20T11:15:32+00:00,spot,https://data-api.binance.vision,96,32,
+2026-12-20T11:15:32+00:00,perp,-,0,0,https://fapi.binance.com HTTP 451
+2026-12-20T16:22:23+00:00,spot,https://data-api.binance.vision,99,33,
+2026-12-20T16:22:23+00:00,perp,-,0,0,https://fapi.binance.com HTTP 451
+2026-12-20T20:49:30+00:00,spot,https://data-api.binance.vision,102,34,
+2026-12-20T20:49:30+00:00,perp,-,0,0,https://fapi.binance.com HTTP 451
