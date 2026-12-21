@@ -65,6 +65,8 @@ DESCRIPTIONS = {
     "turn_of_month": "月初效應：只在月底最後幾個交易日到次月前幾個交易日持有多單（只看交易日曆）",
     "pre_holiday": "長假前效應：只在休市假期前最後幾個交易日（可含假期後第一天）持有多單（只看交易日曆）",
     "trend_holiday": "趨勢＋長假前疊加：均線 5/60 或 20 日動量（只做多）之外，長假前最後幾個交易日也持有多單（排除颱風等臨時停市）",
+    "twd_flow": "台幣趨勢（外資資金流）：過去 L 日台幣升值做多、貶值做空（只做多版空手），日 K 全天持有",
+    "nq_trend": "NQ 趨勢領先台指：NQ 過去 L 日上漲做多台指、下跌做空（只做多版空手），日 K 全天持有",
     "chip_ridge": "籌碼 Ridge 合成：同一組籌碼與美股因子＋夜盤報酬、動量，walk-forward 擬合權重，只在日盤持倉",
 }
 
@@ -89,7 +91,9 @@ def load_universe(name: str) -> dict:
         nq = yahoo_bars("NQ=F", "1d")
         from .chips import chip_factors
         chipf = chip_factors(pd.DatetimeIndex(sb["date"].unique()))
-        return {"daily": db, "session": sb, "nq": nq, "chips": chipf}
+        from .chips import us_and_fx
+        fx = us_and_fx()["usdtwd"]                                      # H14：已剔除壞點的 USD/TWD
+        return {"daily": db, "session": sb, "nq": nq, "chips": chipf, "fx": fx}
     nq = yahoo_bars("NQ=F", "1d").copy()
     nq = nq[nq.index >= "2001-01-01"]
     nq["date"] = nq.index

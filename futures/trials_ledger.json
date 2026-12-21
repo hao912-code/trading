@@ -209,6 +209,12 @@
   "grid_size": 4,
   "universe": "TX→TMF"
  },
+ "TX→TMF|nq_trend|5b8a1d119215": {
+  "family": "nq_trend",
+  "first_run": "2026-12-21",
+  "grid_size": 6,
+  "universe": "TX→TMF"
+ },
  "TX→TMF|pre_holiday|374f6e0f4dfe": {
   "family": "pre_holiday",
   "first_run": "2026-12-07",
@@ -243,6 +249,12 @@
   "family": "turn_of_month",
   "first_run": "2026-12-07",
   "grid_size": 9,
+  "universe": "TX→TMF"
+ },
+ "TX→TMF|twd_flow|32c0039d450e": {
+  "family": "twd_flow",
+  "first_run": "2026-12-21",
+  "grid_size": 8,
   "universe": "TX→TMF"
  }
 }

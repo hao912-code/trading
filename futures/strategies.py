@@ -397,3 +397,47 @@ def trend_holiday(b, base="ma5_60_long", pre=1, post=0):
 STRATEGIES["trend_holiday"] = ("daily", trend_holiday)
 PARAM_GRIDS["trend_holiday"] = [dict(base=s, pre=p, post=q) for s in TREND_BASES for p in (1, 2, 3) for q in (0, 1)]
 TX_ONLY = {"trend_holiday"}                                   # 假期日曆（含停市排除清單）只適用台指
+
+
+# ---------------------------------------------------------------- H14、H15（2026-12-21 事先登記）：外部趨勢 → 台指，只用於台指
+def _external_cutoffs(b) -> pd.DatetimeIndex:
+    """日 K 第 D 根在前一個交易日 P 的 15:00 開盤 → 只能用日期 ≤ P − 1 個日曆日的外部收盤價。
+    P 取數據裡的前一列（遇到資料缺口只會更保守）；第一列沒有 P → NaT。"""
+    d = _trading_dates(b)
+    return pd.DatetimeIndex(pd.Series(d).shift(1) - pd.Timedelta(days=1))
+
+
+def _external_momentum(b, s: pd.Series, lookback: int) -> np.ndarray:
+    """外部序列 s（以其交易日為索引的收盤價）過去 lookback 個交易日的報酬，取每根 K 線可用的最新值。"""
+    s = s.dropna().sort_index()
+    mom = (s / s.shift(lookback) - 1).dropna()
+    cut = _external_cutoffs(b)
+    out = np.full(len(cut), np.nan)
+    ok = ~cut.isna()
+    if len(mom) and ok.any():
+        out[ok] = mom.asof(cut[ok]).values
+    return out
+
+
+def twd_flow(b, fx: pd.Series, lookback=20, side="ls"):
+    """H14：過去 lookback 日台幣升值（USD/TWD 下跌）→ 做多；貶值 → 做空（只做多版空手）。時點已在 cutoff 處理，不再 shift。"""
+    u = pd.Series(-np.sign(_external_momentum(b, fx, lookback)), index=b.index).fillna(0.0)
+    if side == "long":
+        u = u.clip(lower=0)
+    return u
+
+
+def nq_trend(b, nq: pd.DataFrame, lookback=60, side="ls"):
+    """H15：NQ 過去 lookback 日報酬 > 0 → 台指做多；< 0 → 做空（只做多版空手）。"""
+    u = pd.Series(np.sign(_external_momentum(b, nq["close"], lookback)), index=b.index).fillna(0.0)
+    if side == "long":
+        u = u.clip(lower=0)
+    return u
+
+
+STRATEGIES["twd_flow"] = ("daily", twd_flow)
+STRATEGIES["nq_trend"] = ("daily", nq_trend)
+PARAM_GRIDS["twd_flow"] = [dict(lookback=l, side=s) for l in (10, 20, 60, 120) for s in ("ls", "long")]
+PARAM_GRIDS["nq_trend"] = [dict(lookback=l, side=s) for l in (20, 60, 120) for s in ("ls", "long")]
+NEEDS.update({"twd_flow": "fx", "nq_trend": "nq"})
+TX_ONLY |= {"twd_flow", "nq_trend"}
