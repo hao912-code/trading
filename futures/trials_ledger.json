@@ -149,6 +149,12 @@
   "grid_size": 8,
   "universe": "TX1m→TMF"
  },
+ "TXvol→TMF|tsmom|98fee08923b2": {
+  "family": "tsmom",
+  "first_run": "2026-12-14",
+  "grid_size": 8,
+  "universe": "TXvol→TMF"
+ },
  "TX→TMF|bollinger_revert|3b30cabdf75a": {
   "family": "bollinger_revert",
   "first_run": "2026-12-02",
@@ -203,6 +209,12 @@
   "grid_size": 4,
   "universe": "TX→TMF"
  },
+ "TX→TMF|nq_trend|5b8a1d119215": {
+  "family": "nq_trend",
+  "first_run": "2026-12-21",
+  "grid_size": 6,
+  "universe": "TX→TMF"
+ },
  "TX→TMF|pre_holiday|374f6e0f4dfe": {
   "family": "pre_holiday",
   "first_run": "2026-12-07",
@@ -221,6 +233,12 @@
   "grid_size": 6,
   "universe": "TX→TMF"
  },
+ "TX→TMF|trend_holiday|b2cb7c981ecd": {
+  "family": "trend_holiday",
+  "first_run": "2026-12-14",
+  "grid_size": 12,
+  "universe": "TX→TMF"
+ },
  "TX→TMF|tsmom|98fee08923b2": {
   "family": "tsmom",
   "first_run": "2026-12-02",
@@ -231,6 +249,12 @@
   "family": "turn_of_month",
   "first_run": "2026-12-07",
   "grid_size": 9,
+  "universe": "TX→TMF"
+ },
+ "TX→TMF|twd_flow|32c0039d450e": {
+  "family": "twd_flow",
+  "first_run": "2026-12-21",
+  "grid_size": 8,
   "universe": "TX→TMF"
  }
 }

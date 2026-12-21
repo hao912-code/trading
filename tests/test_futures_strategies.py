@@ -91,7 +91,7 @@ def test_no_lookahead(family, kind, grid):
                 pd.testing.assert_series_equal(a.iloc[:T].fillna(0), z.iloc[:T].fillna(0), check_names=False,
                                                obj=f"{family} {prm} 在第 {T} 根以前被未來數據影響")
                 continue
-            extra = (_nq(),) if need == "nq" else ()
+            extra = (_nq(),) if need == "nq" else (_nq()["close"],) if need == "fx" else ()
             a = fn(b, *extra, **prm)
             z = fn(_perturb(b, T), *extra, **prm)
             pd.testing.assert_series_equal(a.iloc[:T + 1].fillna(0), z.iloc[:T + 1].fillna(0), check_names=False,
@@ -105,3 +105,23 @@ def test_intraday_flat_at_session_end(family):
     u = INTRADAY[family](b, **INTRADAY_GRIDS[family][0])
     last = b["date"].ne(b["date"].shift(-1))
     assert (u[last] == 0).all(), "當沖策略在時段最後一根必須沒有部位"
+
+
+@pytest.mark.parametrize("family", ["twd_flow", "nq_trend"])
+def test_external_series_timing(family):
+    """H14/H15：第 D 根只能用日期 ≤（前一個交易日 P）− 1 日的外部收盤 → 把 P 日（含）以後的外部數據打亂，第 D 根（含）以前不變。"""
+    b = _daily()
+    fn = STRATEGIES[family][1]
+    ext = _nq()
+    rng = np.random.default_rng(21)
+    for prm in PARAM_GRIDS[family]:
+        for T in (300, 450, 600):
+            P = pd.Timestamp(b["date"].iloc[T - 1])
+            pert = ext.copy()
+            m = pert.index >= P
+            pert.loc[m, "close"] = pert.loc[m, "close"].values * np.exp(np.cumsum(rng.normal(0, 0.05, int(m.sum()))))
+            arg0, arg1 = (ext, pert) if family == "nq_trend" else (ext["close"], pert["close"])
+            a, z = fn(b, arg0, **prm), fn(b, arg1, **prm)
+            pd.testing.assert_series_equal(a.iloc[:T + 1], z.iloc[:T + 1], check_names=False,
+                                           obj=f"{family} {prm} 第 {T} 根用到 P 日以後的外部數據")
+            assert a.abs().max() <= 1 and a.iloc[T + 50:].abs().sum() > 0
