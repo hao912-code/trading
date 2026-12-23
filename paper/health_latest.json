@@ -1,6 +1,6 @@
 {
-  "run_at_utc": "2026-12-22T17:34:24+00:00",
-  "data_last_date": "2026-12-21",
+  "run_at_utc": "2026-12-23T14:01:02+00:00",
+  "data_last_date": "2026-12-22",
   "status": "PASS",
   "checks": [
     {
@@ -30,8 +30,8 @@
     {
       "check": "最新一日有完整因子的幣數",
       "status": "PASS",
-      "value": "37（2026-12-21）",
-      "expect": "≥ 80% 幣池且日期 = 2026-12-21"
+      "value": "37（2026-12-22）",
+      "expect": "≥ 80% 幣池且日期 = 2026-12-22"
     },
     {
       "check": "目標權重無缺值",
@@ -42,25 +42,25 @@
     {
       "check": "多頭總曝險",
       "status": "PASS",
-      "value": 0.754,
+      "value": 0.704,
       "expect": "0.5–1.05"
     },
     {
       "check": "空頭總曝險（不含對沖）",
       "status": "PASS",
-      "value": 0.323,
+      "value": 0.266,
       "expect": "≤ 0.55"
     },
     {
       "check": "單一幣種最大權重（不含對沖）",
       "status": "PASS",
-      "value": 0.1016,
+      "value": 0.0937,
       "expect": "≤ 0.15"
     },
     {
       "check": "BTC 對沖權重",
       "status": "PASS",
-      "value": -0.345,
+      "value": -0.372,
       "expect": "−1.5 ～ 0.5"
     },
     {
@@ -78,13 +78,13 @@
     {
       "check": "持倉數",
       "status": "PASS",
-      "value": 26,
+      "value": 24,
       "expect": "≥ 5"
     },
     {
       "check": "最新訊號日距數據最後一日",
       "status": "PASS",
-      "value": 4,
+      "value": 0,
       "expect": "< 7 天"
     },
     {
