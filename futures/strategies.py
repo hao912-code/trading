@@ -441,3 +441,44 @@ PARAM_GRIDS["twd_flow"] = [dict(lookback=l, side=s) for l in (10, 20, 60, 120) f
 PARAM_GRIDS["nq_trend"] = [dict(lookback=l, side=s) for l in (20, 60, 120) for s in ("ls", "long")]
 NEEDS.update({"twd_flow": "fx", "nq_trend": "nq"})
 TX_ONLY |= {"twd_flow", "nq_trend"}
+
+
+# ---------------------------------------------------------------- H16、H17（2026-12-28 事先登記）：美股隱含波動率 → 台指，只用於台指
+# vix：以美國日期為索引的 DataFrame，欄位 vix、vix3m（日收盤）
+def _asof_by_trade_date(b, s: pd.Series) -> np.ndarray:
+    """外部序列 s 在每根 K 線所屬交易日 D 可用的最新值：只用日期 ≤ P − 1 個日曆日（P = 數據裡的前一個交易日）。
+    與 _external_cutoffs 相同，但 session K 同一天的夜盤、日盤共用同一個 P。"""
+    s = s.dropna().sort_index()
+    d = _trading_dates(b)
+    u = pd.DatetimeIndex(d.unique())
+    cut = pd.DatetimeIndex(pd.Series(u).shift(1) - pd.Timedelta(days=1))
+    v = np.full(len(u), np.nan)
+    ok = ~cut.isna()
+    if len(s) and ok.any():
+        v[ok] = s.asof(cut[ok]).values
+    return pd.Series(v, index=u).reindex(d).values
+
+
+def vix_term(b, vix: pd.DataFrame, thr=0.95, smooth=1, side="ls"):
+    """H16：VIX/VIX3M（smooth 日平均）< thr（期限結構正常）→ 做多；否則做空（只做多版空手）。時點已在 as-of 處理，不再 shift。"""
+    x = _asof_by_trade_date(b, (vix["vix"] / vix["vix3m"]).dropna().rolling(smooth).mean())
+    u = pd.Series(np.where(np.isnan(x), 0.0, np.where(x < thr, 1.0, -1.0)), index=b.index)
+    if side == "long":
+        u = u.clip(lower=0)
+    return u
+
+
+def night_vix(b, vix: pd.DataFrame, q=0.5, window=250):
+    """H17：VIX 高於過去 window 日（含當日）的 q 分位 → 只在當晚夜盤持有多單。"""
+    v = vix["vix"].dropna()
+    high = (v > v.rolling(window).quantile(q)).astype(float).where(v.rolling(window).count() >= window)
+    x = _asof_by_trade_date(b, high)
+    return pd.Series(np.nan_to_num(x), index=b.index) * _session_mask(b, "night")
+
+
+STRATEGIES["vix_term"] = ("daily", vix_term)
+STRATEGIES["night_vix"] = ("session", night_vix)
+PARAM_GRIDS["vix_term"] = [dict(thr=t, smooth=m, side=s) for t in (0.90, 0.95, 1.00) for m in (1, 5) for s in ("ls", "long")]
+PARAM_GRIDS["night_vix"] = [dict(q=q, window=w) for q in (0.33, 0.50, 0.67) for w in (120, 250)]
+NEEDS.update({"vix_term": "vix", "night_vix": "vix"})
+TX_ONLY |= {"vix_term", "night_vix"}

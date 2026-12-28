@@ -203,6 +203,12 @@
   "grid_size": 18,
   "universe": "TX→TMF"
  },
+ "TX→TMF|night_vix|c7c33a709700": {
+  "family": "night_vix",
+  "first_run": "2026-12-28",
+  "grid_size": 6,
+  "universe": "TX→TMF"
+ },
  "TX→TMF|nq_lead|3406fadd087e": {
   "family": "nq_lead",
   "first_run": "2026-12-02",
@@ -255,6 +261,12 @@
   "family": "twd_flow",
   "first_run": "2026-12-21",
   "grid_size": 8,
+  "universe": "TX→TMF"
+ },
+ "TX→TMF|vix_term|99fad9a794cf": {
+  "family": "vix_term",
+  "first_run": "2026-12-28",
+  "grid_size": 12,
   "universe": "TX→TMF"
  }
 }
