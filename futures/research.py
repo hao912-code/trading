@@ -19,7 +19,7 @@ import pandas as pd
 from . import engine, factors, validate
 from .data import session_bars, daily_bars, yahoo_bars
 from .specs import SPECS
-from .strategies import STRATEGIES, PARAM_GRIDS, INTRADAY, INTRADAY_GRIDS, INTRADAY_GRIDS_60M, NEEDS
+from .strategies import STRATEGIES, PARAM_GRIDS, INTRADAY, INTRADAY_GRIDS, INTRADAY_GRIDS_60M, NEEDS, TX_ONLY
 from . import intraday as intra
 import hashlib
 
@@ -38,9 +38,12 @@ UNIVERSES = {
     "ETH→ETHUSDT": ("ETH", "ETHP", 100_000, ("daily",)),
     # 2026-12-07 H10：ETH 均線交叉改用波動率目標部位（事先寫定 20% 年化、20 日波動、槓桿上限 3 倍；不調參）
     "ETHvol→ETHUSDT": ("ETH", "ETHP", 100_000, ("daily",)),
+    # 2026-12-14 H13：台指動量改用波動率目標部位（與 H10 相同：20% 年化、20 日波動、上限 3 倍；不調參）
+    "TXvol→TMF": ("TX", "TMF", 2_000_000, ("daily",)),
 }
-SIZING = {"ETHvol→ETHUSDT": dict(mode="vol", target_vol=0.20, vol_window=20)}
-ONLY = {"ETHvol→ETHUSDT": {"ma_cross"}}
+SIZING = {"ETHvol→ETHUSDT": dict(mode="vol", target_vol=0.20, vol_window=20),
+          "TXvol→TMF": dict(mode="vol", target_vol=0.20, vol_window=20)}
+ONLY = {"ETHvol→ETHUSDT": {"ma_cross"}, "TXvol→TMF": {"tsmom"}}
 CRYPTO = ("BTC", "ETH")
 NOT_FOR_CRYPTO = {"pre_holiday"}    # 24/7 市場沒有休市假期，長假前效應不適用
 MIN_YEARS_FOR_ACCEPTANCE = 3.0      # 數據不足 3 年 → 只做探索，不做七大驗證與正式驗收
@@ -61,6 +64,7 @@ DESCRIPTIONS = {
     "chip_weekly": "大額交易人部位水準・週頻：前十大全體、前十大特定法人、前五大近月淨部位等權，每 5 或 10 個交易日調整，全天持有",
     "turn_of_month": "月初效應：只在月底最後幾個交易日到次月前幾個交易日持有多單（只看交易日曆）",
     "pre_holiday": "長假前效應：只在休市假期前最後幾個交易日（可含假期後第一天）持有多單（只看交易日曆）",
+    "trend_holiday": "趨勢＋長假前疊加：均線 5/60 或 20 日動量（只做多）之外，長假前最後幾個交易日也持有多單（排除颱風等臨時停市）",
     "chip_ridge": "籌碼 Ridge 合成：同一組籌碼與美股因子＋夜盤報酬、動量，walk-forward 擬合權重，只在日盤持倉",
 }
 
@@ -117,7 +121,7 @@ def _families(uni: str):
     out = []
     for fam, (kind, _) in STRATEGIES.items():
         if kind in kinds and not (NEEDS.get(fam) and price_src != "TX") and not (price_src in CRYPTO and fam in NOT_FOR_CRYPTO):
-            if uni in ONLY and fam not in ONLY[uni]:
+            if (uni in ONLY and fam not in ONLY[uni]) or (fam in TX_ONLY and price_src != "TX"):
                 continue
             out.append((fam, kind, PARAM_GRIDS[fam]))
     if "intraday" in kinds:

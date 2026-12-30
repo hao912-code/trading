@@ -359,3 +359,41 @@ STRATEGIES["turn_of_month"] = ("daily", turn_of_month)
 STRATEGIES["pre_holiday"] = ("daily", pre_holiday)
 PARAM_GRIDS["turn_of_month"] = [dict(pre=p, post=q) for p in (1, 2, 3) for q in (2, 3, 4)]
 PARAM_GRIDS["pre_holiday"] = [dict(pre=p, post=q, min_skip=m) for p in (1, 2, 3) for q in (0, 1) for m in (1, 2)]
+
+
+# ---------------------------------------------------------------- H12（2026-12-14 事先登記）：趨勢＋長假前疊加，只用於台指
+# 事先無法知道的停市（颱風、原因未確認）：計算假期時視為交易日，避免前視（PR #1 審查註記）
+UNSCHEDULED_CLOSURES = pd.DatetimeIndex(["2016-09-27", "2016-09-28", "2024-07-24", "2024-07-25",
+                                         "2024-10-02", "2024-10-03", "2026-10-23"])
+
+
+def holiday_window(b, pre=1, post=0, min_skip=2):
+    """長假窗口（同 H8 定義），但排除事先無法知道的停市。只看交易日曆，不需 shift。"""
+    d = _trading_dates(b)
+    n = len(d)
+    ext = _extend_calendar(d)
+    cal = ext.union(UNSCHEDULED_CLOSURES[(UNSCHEDULED_CLOSURES > d[0]) & (UNSCHEDULED_CLOSURES < ext[-1])])
+    a = cal.values.astype("datetime64[D]")
+    skip = np.busday_count(a[:-1] + np.timedelta64(1, "D"), a[1:])
+    last = np.r_[skip >= min_skip, False]
+    w = np.zeros(len(cal))
+    for j in np.flatnonzero(last):
+        w[max(0, j - pre + 1): j + 1 + post] = 1.0
+    w = pd.Series(w, index=cal).reindex(ext).values           # 停市日本身不在數據裡，丟掉
+    return pd.Series(w[:n], index=b.index)
+
+
+TREND_BASES = {"ma5_60_long": (ma_cross, dict(fast=5, slow=60, side="long")),
+               "tsmom20_long": (tsmom, dict(lookback=20, side="long"))}
+
+
+def trend_holiday(b, base="ma5_60_long", pre=1, post=0):
+    """H12：部位 = max(趨勢訊號（已 shift）, 長假窗口)，只做多。"""
+    fn, prm = TREND_BASES[base]
+    trend = fn(b, **prm).fillna(0.0)
+    return np.maximum(trend, holiday_window(b, pre=pre, post=post, min_skip=2))
+
+
+STRATEGIES["trend_holiday"] = ("daily", trend_holiday)
+PARAM_GRIDS["trend_holiday"] = [dict(base=s, pre=p, post=q) for s in TREND_BASES for p in (1, 2, 3) for q in (0, 1)]
+TX_ONLY = {"trend_holiday"}                                   # 假期日曆（含停市排除清單）只適用台指
