@@ -71,6 +71,13 @@ def _nq():
     return n
 
 
+def _vix(seed=31):
+    rng = np.random.default_rng(seed)
+    idx = pd.bdate_range("2016-01-01", periods=3000)
+    v = 18 * np.exp(pd.Series(rng.normal(0, 0.08, 3000)).ewm(span=30).mean().values * 4)
+    return pd.DataFrame({"vix": v, "vix3m": v / (0.95 + rng.normal(0, 0.06, 3000))}, index=idx)
+
+
 CASES = [(f, kind, PARAM_GRIDS[f]) for f, (kind, _) in STRATEGIES.items()] + \
         [(f, "intraday", INTRADAY_GRIDS[f]) for f in INTRADAY]
 
@@ -91,7 +98,7 @@ def test_no_lookahead(family, kind, grid):
                 pd.testing.assert_series_equal(a.iloc[:T].fillna(0), z.iloc[:T].fillna(0), check_names=False,
                                                obj=f"{family} {prm} 在第 {T} 根以前被未來數據影響")
                 continue
-            extra = (_nq(),) if need == "nq" else ()
+            extra = (_nq(),) if need == "nq" else (_nq()["close"],) if need == "fx" else (_vix(),) if need == "vix" else ()
             a = fn(b, *extra, **prm)
             z = fn(_perturb(b, T), *extra, **prm)
             pd.testing.assert_series_equal(a.iloc[:T + 1].fillna(0), z.iloc[:T + 1].fillna(0), check_names=False,
@@ -105,3 +112,51 @@ def test_intraday_flat_at_session_end(family):
     u = INTRADAY[family](b, **INTRADAY_GRIDS[family][0])
     last = b["date"].ne(b["date"].shift(-1))
     assert (u[last] == 0).all(), "當沖策略在時段最後一根必須沒有部位"
+
+
+@pytest.mark.parametrize("family", ["twd_flow", "nq_trend"])
+def test_external_series_timing(family):
+    """H14/H15：第 D 根只能用日期 ≤（前一個交易日 P）− 1 日的外部收盤 → 把 P 日（含）以後的外部數據打亂，第 D 根（含）以前不變。"""
+    b = _daily()
+    fn = STRATEGIES[family][1]
+    ext = _nq()
+    rng = np.random.default_rng(21)
+    for prm in PARAM_GRIDS[family]:
+        for T in (300, 450, 600):
+            P = pd.Timestamp(b["date"].iloc[T - 1])
+            pert = ext.copy()
+            m = pert.index >= P
+            pert.loc[m, "close"] = pert.loc[m, "close"].values * np.exp(np.cumsum(rng.normal(0, 0.05, int(m.sum()))))
+            arg0, arg1 = (ext, pert) if family == "nq_trend" else (ext["close"], pert["close"])
+            a, z = fn(b, arg0, **prm), fn(b, arg1, **prm)
+            pd.testing.assert_series_equal(a.iloc[:T + 1], z.iloc[:T + 1], check_names=False,
+                                           obj=f"{family} {prm} 第 {T} 根用到 P 日以後的外部數據")
+            assert a.abs().max() <= 1 and a.iloc[T + 50:].abs().sum() > 0
+
+
+@pytest.mark.parametrize("family,bars", [("vix_term", _daily), ("night_vix", _sessions)])
+def test_vix_timing(family, bars):
+    """H16/H17：交易日 D 只能用美國日期 ≤（前一交易日 P）− 1 日的 VIX → 打亂 P 日（含）以後的 VIX，D 日（含）以前不變；
+    但打亂 P − 1 日以前的 VIX 必須會影響訊號（確認測試本身抓得到東西）。"""
+    b, fn, ext = bars(), STRATEGIES[family][1], _vix()
+    days = pd.DatetimeIndex(pd.to_datetime(b["date"]).unique())
+    rng = np.random.default_rng(32)
+    dates = pd.to_datetime(b["date"]).values
+    for prm in PARAM_GRIDS[family]:
+        a = fn(b, ext, **prm)
+        assert set(a.unique()) <= {-1.0, 0.0, 1.0} and a.abs().sum() > 0
+        for T in range(200, 460, 13):
+            P = days[T - 1]
+            pert = ext.copy()
+            m = pert.index >= P
+            pert.loc[m] = pert.loc[m].values * np.exp(rng.normal(0, 0.5, (int(m.sum()), 2)))
+            keep = dates <= days[T].to_datetime64()
+            z = fn(b, pert, **prm)
+            pd.testing.assert_series_equal(a[keep], z[keep], check_names=False, obj=f"{family} {prm} D={days[T]} 用到 P 日以後的 VIX")
+            assert (a[~keep] != z[~keep]).any()
+
+
+def test_night_vix_only_night():
+    b = _sessions()
+    for prm in PARAM_GRIDS["night_vix"]:
+        assert (STRATEGIES["night_vix"][1](b, _vix(), **prm)[(b["session"] == "day").values] == 0).all()
