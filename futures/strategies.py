@@ -359,3 +359,85 @@ STRATEGIES["turn_of_month"] = ("daily", turn_of_month)
 STRATEGIES["pre_holiday"] = ("daily", pre_holiday)
 PARAM_GRIDS["turn_of_month"] = [dict(pre=p, post=q) for p in (1, 2, 3) for q in (2, 3, 4)]
 PARAM_GRIDS["pre_holiday"] = [dict(pre=p, post=q, min_skip=m) for p in (1, 2, 3) for q in (0, 1) for m in (1, 2)]
+
+
+# ---------------------------------------------------------------- H12（2026-12-14 事先登記）：趨勢＋長假前疊加，只用於台指
+# 事先無法知道的停市（颱風、原因未確認）：計算假期時視為交易日，避免前視（PR #1 審查註記）
+UNSCHEDULED_CLOSURES = pd.DatetimeIndex(["2016-09-27", "2016-09-28", "2024-07-24", "2024-07-25",
+                                         "2024-10-02", "2024-10-03", "2026-10-23"])
+
+
+def holiday_window(b, pre=1, post=0, min_skip=2):
+    """長假窗口（同 H8 定義），但排除事先無法知道的停市。只看交易日曆，不需 shift。"""
+    d = _trading_dates(b)
+    n = len(d)
+    ext = _extend_calendar(d)
+    cal = ext.union(UNSCHEDULED_CLOSURES[(UNSCHEDULED_CLOSURES > d[0]) & (UNSCHEDULED_CLOSURES < ext[-1])])
+    a = cal.values.astype("datetime64[D]")
+    skip = np.busday_count(a[:-1] + np.timedelta64(1, "D"), a[1:])
+    last = np.r_[skip >= min_skip, False]
+    w = np.zeros(len(cal))
+    for j in np.flatnonzero(last):
+        w[max(0, j - pre + 1): j + 1 + post] = 1.0
+    w = pd.Series(w, index=cal).reindex(ext).values           # 停市日本身不在數據裡，丟掉
+    return pd.Series(w[:n], index=b.index)
+
+
+TREND_BASES = {"ma5_60_long": (ma_cross, dict(fast=5, slow=60, side="long")),
+               "tsmom20_long": (tsmom, dict(lookback=20, side="long"))}
+
+
+def trend_holiday(b, base="ma5_60_long", pre=1, post=0):
+    """H12：部位 = max(趨勢訊號（已 shift）, 長假窗口)，只做多。"""
+    fn, prm = TREND_BASES[base]
+    trend = fn(b, **prm).fillna(0.0)
+    return np.maximum(trend, holiday_window(b, pre=pre, post=post, min_skip=2))
+
+
+STRATEGIES["trend_holiday"] = ("daily", trend_holiday)
+PARAM_GRIDS["trend_holiday"] = [dict(base=s, pre=p, post=q) for s in TREND_BASES for p in (1, 2, 3) for q in (0, 1)]
+TX_ONLY = {"trend_holiday"}                                   # 假期日曆（含停市排除清單）只適用台指
+
+
+# ---------------------------------------------------------------- H14、H15（2026-12-21 事先登記）：外部趨勢 → 台指，只用於台指
+def _external_cutoffs(b) -> pd.DatetimeIndex:
+    """日 K 第 D 根在前一個交易日 P 的 15:00 開盤 → 只能用日期 ≤ P − 1 個日曆日的外部收盤價。
+    P 取數據裡的前一列（遇到資料缺口只會更保守）；第一列沒有 P → NaT。"""
+    d = _trading_dates(b)
+    return pd.DatetimeIndex(pd.Series(d).shift(1) - pd.Timedelta(days=1))
+
+
+def _external_momentum(b, s: pd.Series, lookback: int) -> np.ndarray:
+    """外部序列 s（以其交易日為索引的收盤價）過去 lookback 個交易日的報酬，取每根 K 線可用的最新值。"""
+    s = s.dropna().sort_index()
+    mom = (s / s.shift(lookback) - 1).dropna()
+    cut = _external_cutoffs(b)
+    out = np.full(len(cut), np.nan)
+    ok = ~cut.isna()
+    if len(mom) and ok.any():
+        out[ok] = mom.asof(cut[ok]).values
+    return out
+
+
+def twd_flow(b, fx: pd.Series, lookback=20, side="ls"):
+    """H14：過去 lookback 日台幣升值（USD/TWD 下跌）→ 做多；貶值 → 做空（只做多版空手）。時點已在 cutoff 處理，不再 shift。"""
+    u = pd.Series(-np.sign(_external_momentum(b, fx, lookback)), index=b.index).fillna(0.0)
+    if side == "long":
+        u = u.clip(lower=0)
+    return u
+
+
+def nq_trend(b, nq: pd.DataFrame, lookback=60, side="ls"):
+    """H15：NQ 過去 lookback 日報酬 > 0 → 台指做多；< 0 → 做空（只做多版空手）。"""
+    u = pd.Series(np.sign(_external_momentum(b, nq["close"], lookback)), index=b.index).fillna(0.0)
+    if side == "long":
+        u = u.clip(lower=0)
+    return u
+
+
+STRATEGIES["twd_flow"] = ("daily", twd_flow)
+STRATEGIES["nq_trend"] = ("daily", nq_trend)
+PARAM_GRIDS["twd_flow"] = [dict(lookback=l, side=s) for l in (10, 20, 60, 120) for s in ("ls", "long")]
+PARAM_GRIDS["nq_trend"] = [dict(lookback=l, side=s) for l in (20, 60, 120) for s in ("ls", "long")]
+NEEDS.update({"twd_flow": "fx", "nq_trend": "nq"})
+TX_ONLY |= {"twd_flow", "nq_trend"}
